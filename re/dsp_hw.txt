@@ -1,0 +1,22 @@
+functions now: 804
+
+########## 11811e3c -> NO FUNCTION
+
+########## 118187a0 -> NO FUNCTION
+
+########## 118071b0 -> NO FUNCTION
+
+########## 1181a070 -> FUN_1181a060 @ 1181a060
+
+/* WARNING: Control flow encountered bad instruction data */
+
+void FUN_1181a060(void)
+
+{
+                    /* WARNING: Bad instruction - Truncating control flow here */
+  halt_baddata();
+}
+
+
+
+########## 11813010 -> NO FUNCTION

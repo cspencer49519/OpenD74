@@ -1,0 +1,82 @@
+
+########## c00732e0 -> FUN_c00732e0
+
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+undefined8 FUN_c00732e0(int param_1,undefined4 param_2,uint param_3,uint param_4)
+
+{
+  byte bVar1;
+  bool bVar2;
+  int iVar3;
+  uint uVar4;
+  uint uVar5;
+  undefined1 *puVar6;
+  undefined4 uStack_20;
+  uint uStack_1c;
+  uint uStack_18;
+  
+  bVar2 = true;
+  iVar3 = 0;
+  puVar6 = (undefined1 *)(param_1 + 0xc);
+  uStack_20 = param_2;
+  uStack_1c = param_3;
+  if ((puVar6 != (undefined1 *)0x0) && (*(char *)(param_1 + 0x12) == *(char *)(param_1 + 0x13))) {
+    if (*_DAT_c00733f0 < 0x23) {
+      if (*(byte *)(param_1 + 0x1b) < 3) {
+        if ((*(int *)(param_1 + 0x20) == 0) ||
+           (((*(byte *)(param_1 + 0x10) & 7) == 3 && (*(int *)(param_1 + 0x24) == 0)))) {
+          bVar2 = false;
+        }
+        else {
+          uStack_1c = (uint)*(ushort *)(param_1 + 0xe);
+          if (uStack_1c == 0) {
+            uStack_1c = FUN_c0077bba(*(int *)(param_1 + 0x20),*(byte *)(param_1 + 0x10) >> 4 & 1);
+          }
+          uStack_18 = param_4;
+          if ((*(byte *)(param_1 + 0x10) & 7) == 3) {
+            uStack_18 = FUN_c0077bba(*(undefined4 *)(param_1 + 0x24),
+                                     *(byte *)(param_1 + 0x10) >> 4 & 1);
+          }
+          iVar3 = FUN_c00789c8(*puVar6);
+          if (iVar3 == 0) {
+            bVar2 = false;
+          }
+          else {
+            bVar1 = *(byte *)(param_1 + 0xd);
+            uStack_20 = CONCAT31((int3)((uint)param_2 >> 8),bVar1);
+            uVar4 = (uint)*(byte *)(iVar3 + 5);
+            if (((uVar4 < bVar1) || (uVar5 = (uint)*(ushort *)(param_1 + 0xe), uVar4 < uVar5)) ||
+               (uVar4 < bVar1 + uVar5)) {
+              bVar2 = false;
+            }
+            else {
+              if ((uVar5 == 0) && (uVar4 - bVar1 < uStack_1c)) {
+                bVar2 = false;
+              }
+              if (((*(byte *)(param_1 + 0x10) & 7) == 3) &&
+                 ((uVar4 - bVar1 < uStack_1c || (uVar4 < uStack_18)))) {
+                bVar2 = false;
+              }
+              if (*(byte *)(iVar3 + 4) <= *(byte *)(param_1 + 0x12)) {
+                bVar2 = false;
+              }
+            }
+          }
+        }
+      }
+      else {
+        bVar2 = false;
+      }
+    }
+    else {
+      bVar2 = false;
+    }
+    if (bVar2) {
+      func_0xc00744dc(puVar6,iVar3);
+    }
+  }
+  return CONCAT44(uStack_1c,uStack_20);
+}
+
+

@@ -1,0 +1,73 @@
+
+################ callers of c00a6bfc: 2
+
+---- FUN_c00a6b94 @ c00a6b94 ----
+
+undefined8 FUN_c00a6b94(void)
+
+{
+  uint uVar1;
+  int iVar2;
+  undefined4 in_r3;
+  uint *puVar3;
+  int iVar4;
+  undefined4 uVar5;
+  
+  uVar1 = DAT_c00a6e34;
+  uVar5 = 0x7f;
+  iVar4 = 0x5f;
+  puVar3 = (uint *)(DAT_c00a6e34 + 0x1a4);
+  if (*(short *)(DAT_c00a6e34 + 0x1ac) == 0) {
+    iVar2 = FUN_c00a6bfc(DAT_c00a6e38);
+    if (iVar2 == 0x7f) {
+      iVar4 = 0;
+    }
+    else {
+      uVar5 = 0;
+    }
+  }
+  else {
+    iVar4 = 0;
+  }
+  if (iVar4 == 0) {
+    if (*(ushort *)(uVar1 + 0x1ac) < 0x14) {
+      FUN_c00105de(*puVar3,DAT_c00a6e38,0x14);
+      *puVar3 = *puVar3 + 0x14;
+      if (uVar1 + 400 < *puVar3) {
+        *puVar3 = uVar1;
+      }
+      *(short *)(uVar1 + 0x1ac) = *(short *)(uVar1 + 0x1ac) + 1;
+    }
+    else {
+      FUN_c001adac(DAT_c00a6e84);
+    }
+  }
+  return CONCAT44(in_r3,uVar5);
+}
+
+
+
+---- FUN_c00a6e88 @ c00a6e88 ----
+
+undefined4 FUN_c00a6e88(void)
+
+{
+  uint uVar1;
+  int iVar2;
+  undefined4 in_r3;
+  uint *puVar3;
+  
+  uVar1 = DAT_c00a6ee8;
+  puVar3 = (uint *)(DAT_c00a6ee8 + 0x1a8);
+  if ((*(short *)(DAT_c00a6ee8 + 0x1ac) != 0) && (iVar2 = FUN_c00a6bfc(*puVar3), iVar2 == 0)) {
+    FUN_c001ad44(*puVar3,0,0x14);
+    *puVar3 = *puVar3 + 0x14;
+    if (uVar1 + 400 < *puVar3) {
+      *puVar3 = uVar1;
+    }
+    *(short *)(uVar1 + 0x1ac) = *(short *)(uVar1 + 0x1ac) + -1;
+  }
+  return in_r3;
+}
+
+

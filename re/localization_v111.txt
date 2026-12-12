@@ -1,0 +1,377 @@
+000	c000026c	                   
+001	c0000294	TX/RX
+002	c00002bc	Memory
+003	c00002e4	Audio File
+004	c000030c	GPS
+005	c0000334	APRS
+006	c000035c	Digital
+007	c0000384	FM Broadcasting
+008	c00003ac	SD Card
+009	c00003d4	Configuration
+010	c00003fc	RX
+011	c0000424	TX
+012	c000044c	RX Filter
+013	c0000474	Scan
+014	c000049c	Repeater
+015	c00004c4	VOX
+016	c00004ec	DTMF
+017	c0000514	CW
+018	c000053c	Others
+019	c0000564	Memory Channel
+020	c000058c	Repeater List
+021	c00005b4	Callsign List
+022	c00005dc	Recording File
+023	c0000604	Voice Message
+024	c000062c	Basic Settings
+025	c0000654	Track Log
+026	c000067c	Beacon TX Control
+027	c00006a4	QSY Information
+028	c00006cc	SmartBeaconing
+029	c00006f4	Waypoint
+030	c000071c	Packet Filter
+031	c0000744	Message
+032	c000076c	Notification
+033	c0000794	RX History
+034	c00007bc	TX/RX
+035	c00007e4	Digital Squelch
+036	c000080c	GPS Data TX
+037	c0000834	RX Notification
+038	c000085c	Memory
+039	c0000884	Export
+040	c00008ac	Import
+041	c00008d4	Unmount
+042	c00008fc	Format
+043	c0000924	Memory Size
+044	c000094c	Display
+045	c0000974	Audio
+046	c000099c	Battery
+047	c00009c4	Bluetooth
+048	c00009ec	Auxiliary
+049	c0000a14	Date & Time
+050	c0000a3c	Lock
+051	c0000a64	Units
+052	c0000a8c	Interface
+053	c0000ab4	System
+054	c0000adc	Programmable VFO
+055	c0000b04	Beat Shift
+056	c0000b2c	TX Inhibit
+057	c0000b54	Detect Out Select
+058	c0000b7c	Time-out Timer
+059	c0000ba4	FM Narrow
+060	c0000bcc	MW/SW Antenna
+061	c0000bf4	FM BC Antenna
+062	c0000c1c	Mic. Sensitivity
+063	c0000c44	WX Alert
+064	c0000c6c	SSB High Cut
+065	c0000c94	CW Width
+066	c0000cbc	AM High Cut
+067	c0000ce4	Auto FIL. Expansion
+068	c0000d0c	Resume
+069	c0000d34	Resume(Digital)
+070	c0000d5c	Time Restart
+071	c0000d84	Carrier Restart
+072	c0000dac	Visual Scan Range
+073	c0000dd4	Priority Scan
+074	c0000dfc	Scan Auto Backlight
+075	c0000e24	Auto Weather Scan
+076	c0000e4c	Offset Frequency
+077	c0000e74	Auto Offset
+078	c0000e9c	CALL Key
+079	c0000ec4	1750Hz TX Hold
+080	c0000eec	VOX
+081	c0000f14	Gain
+082	c0000f3c	Delay
+083	c0000f64	TX on Busy
+084	c0000f8c	Encode Speed
+085	c0000fb4	Pause Time
+086	c0000fdc	TX Hold
+087	c0001004	DTMF Memory
+088	c000102c	EchoLink Memory
+089	c0001054	Break-In
+090	c000107c	Delay Time
+091	c00010a4	Pitch Frequency
+092	c00010cc	CW on FM
+093	c00010f4	Reverse
+094	c000111c	QSO Log
+095	c0001144	LED Control
+096	c000116c	View List
+097	c0001194	Group Name
+098	c00011bc	Recall Method
+099	c00011e4	Group Link
+100	c000120c	CALL Ch List
+101	c0001234	Lockout
+102	c000125c	Recording
+103	c0001284	Recording Band
+104	c00012ac	TX Monitor
+105	c00012d4	Digital Auto Reply
+106	c00012fc	Built-in GPS
+107	c0001324	My Position
+108	c000134c	Position Ambiguity
+109	c0001374	Operating Mode
+110	c000139c	Battery Saver
+111	c00013c4	PC Output
+112	c00013ec	Sentence
+113	c0001414	Clear Track Log
+114	c000143c	Record Method
+115	c0001464	Interval
+116	c000148c	Distance
+117	c00014b4	My Callsign
+118	c00014dc	Icon
+119	c0001504	Position Comment
+120	c000152c	Status Text
+121	c0001554	Packet Path
+122	c000157c	Data Speed
+123	c00015a4	Data Band
+124	c00015cc	DCD Sense
+125	c00015f4	TX Delay
+126	c000161c	APRS Lock
+127	c0001644	Method
+128	c000166c	Initial Interval
+129	c0001694	Decay Algorithm
+130	c00016bc	Prop. Pathing
+131	c00016e4	Speed
+132	c000170c	Altitude
+133	c0001734	Object
+134	c000175c	QSY Info. in Status
+135	c0001784	Tone/Narrow
+136	c00017ac	Shift/Offset
+137	c00017d4	QSY Limit Distance
+138	c00017fc	Low/High Speed
+139	c0001824	Slow Rate
+140	c000184c	Fast Rate
+141	c0001874	Turn Angle
+142	c000189c	Turn Slope
+143	c00018c4	Turn Time
+144	c00018ec	Format
+145	c0001914	Length
+146	c000193c	Output
+147	c0001964	Position Limit
+148	c000198c	Filter Type
+149	c00019b4	User Phrases
+150	c00019dc	Auto Reply
+151	c0001a04	Reply To
+152	c0001a2c	Reply Delay Time
+153	c0001a54	Reply Message Text
+154	c0001a7c	RX Beep
+155	c0001aa4	TX Beep
+156	c0001acc	Special Call
+157	c0001af4	Display Area
+158	c0001b1c	Interrupt Time
+159	c0001b44	APRS Voice
+160	c0001b6c	Network
+161	c0001b94	Voice Alert
+162	c0001bbc	VA Frequency
+163	c0001be4	Message Group Code
+164	c0001c0c	Bulletin Group Code
+165	c0001c34	Beacon Type
+166	c0001c5c	NAVITRA Group Mode
+167	c0001c84	NAVITRA Group Code
+168	c0001cac	NAVITRA Message
+169	c0001cd4	View History
+170	c0001cfc	TX Message
+171	c0001d24	Direct Reply
+172	c0001d4c	Auto Reply Timing
+173	c0001d74	Data TX End Timing
+174	c0001d9c	EMR Volume Level
+175	c0001dc4	RX AFC
+176	c0001dec	FM Auto Det. on DV
+177	c0001e14	Data Frame Output
+178	c0001e3c	Break Call
+179	c0001e64	Select Type
+180	c0001e8c	Digital Code
+181	c0001eb4	GPS Info. in Frame
+182	c0001edc	Auto TX
+183	c0001f04	Display Method
+184	c0001f2c	Single Display Size
+185	c0001f54	Dual Display Size
+186	c0001f7c	Display Hold Time
+187	c0001fa4	Callsign Announce
+188	c0001fcc	Standby Beep
+189	c0001ff4	FM Radio Mode
+190	c000201c	Auto Mute RET. Time
+191	c0002044	FM Radio List
+192	c000206c	Config Data
+193	c0002094	Config Data + V.Msg
+194	c00020bc	Repeater List Only
+195	c00020e4	Callsign List Only
+196	c000210c	Execute
+197	c0002134	View
+198	c000215c	microSD Card
+199	c0002184	Backlight Control
+200	c00021ac	Backlight Timer
+201	c00021d4	LCD Brightness
+202	c00021fc	Power-on Message
+203	c0002224	Single Band Display
+204	c000224c	Meter Type
+205	c0002274	Background Color
+206	c000229c	Balance
+207	c00022c4	TX/RX EQ
+208	c00022ec	TX EQ Level
+209	c0002314	RX EQ Level
+210	c000233c	Beep
+211	c0002364	Beep Volume
+212	c000238c	Voice Guidance
+213	c00023b4	Voice Guidance Vol.
+214	c00023dc	USB Audio Out. Lvl.
+215	c0002404	Battery Saver
+216	c000242c	APO: Auto Power Off
+217	c0002454	Battery Level
+218	c000247c	Bluetooth
+219	c00024a4	Connect
+220	c00024cc	Device Search
+221	c00024f4	Disconnect
+222	c000251c	Pairing Mode
+223	c0002544	Device Information
+224	c000256c	Auto Connect
+225	c0002594	PF1 Key
+226	c00025bc	PF2 Key
+227	c00025e4	PF1 (Mic)
+228	c000260c	PF2 (Mic)
+229	c0002634	PF3 (Mic)
+230	c000265c	Cursor Shift
+231	c0002684	Secret Access Code
+232	c00026ac	Power-on Password
+233	c00026d4	Setting
+234	c00026fc	Keys Lock Type
+235	c0002724	DTMF Keys Lock
+236	c000274c	Mic Keys Lock
+237	c0002774	Volume Lock
+238	c000279c	Speed, Distance
+239	c00027c4	Altitude, Rain
+240	c00027ec	Temperature
+241	c0002814	Latitude, Longitude
+242	c000283c	Grid Square Format
+243	c0002864	USB Function
+244	c000288c	PC Output(GPS)
+245	c00028b4	PC Output(APRS)
+246	c00028dc	KISS
+247	c0002904	DV/DR
+248	c000292c	Language
+249	c0002954	Version
+250	c000297c	Reset
+251	c00029a4	Date(Y/M/D)
+252	c00029cc	Date(M/D/Y)
+253	c00029f4	Date(D/M/Y)
+254	c0002a1c	Time
+255	c0002a44	Time Zone
+256	c0002a6c	0.4 kHz
+257	c0002a94	0.8 kHz
+258	c0002abc	1.6 kHz
+259	c0002ae4	3.2 kHz
+260	c0002b0c	6.4 kHz
+261	c0002b34	Group
+262	c0002b5c	Memory Group
+263	c0002b84	Name
+264	c0002bac	Repeat
+265	c0002bd4	Repeat Interval
+266	c0002bfc	Callsign
+267	c0002c24	Memo
+268	c0002c4c	Sub Name
+269	c0002c74	Callsign (RPT1)
+270	c0002c9c	Gateway (RPT2)
+271	c0002cc4	Frequency
+272	c0002cec	Shift
+273	c0002d14	Offset
+274	c0002d3c	Pos. Accuracy
+275	c0002d64	Latitude
+276	c0002d8c	Longitude
+277	c0002db4	Time Zone
+278	c0002ddc	Set Property
+279	c0002e04	Memory Shift(M>V)
+280	c0002e2c	Clear Memory
+281	c0002e54	Clear Group
+282	c0002e7c	Send
+283	c0002ea4	Send
+284	c0002ecc	Reply
+285	c0002ef4	Edit
+286	c0002f1c	Edit
+287	c0002f44	New
+288	c0002f6c	Re-TX
+289	c0002f94	Position
+290	c0002fbc	POS Request
+291	c0002fe4	Unread
+292	c000300c	Tune
+293	c0003034	Sort
+294	c000305c	Filter
+295	c0003084	Copy to Pos. Memory
+296	c00030ac	Clear
+297	c00030d4	Clear All
+298	c00030fc	<Sort>
+299	c0003124	By Distance
+300	c000314c	By Callsign
+301	c0003174	By Date/Time
+302	c000319c	<Filter>
+303	c00031c4	All(Off)
+304	c00031ec	Digipeater
+305	c0003214	Weather
+306	c000323c	Mobile
+307	c0003264	Object
+308	c000328c	KENWOOD
+309	c00032b4	NAVITRA
+310	c00032dc	QSY(Freq)
+311	c0003304	1-Way
+312	c000332c	Others
+313	c0003354	Play
+314	c000337c	Record
+315	c00033a4	Memory Name
+316	c00033cc	Add
+317	c00033f4	Move
+318	c000341c	DV/DR Select
+319	c0003444	TX History
+320	c000346c	Destination Select
+321	c0003494	CS Setting
+322	c00034bc	Route Select
+323	c00034e4	Repeater Detail
+324	c000350c	Data Mode
+325	c0003534	DR Scan
+326	c000355c	Auto Reply
+327	c0003584	<Move to End>
+328	c00035ac	UR:
+329	c00035d4	MY:
+330	c00035fc	R1:
+331	c0003624	R2:
+332	c000364c	Origination:
+333	c0003674	Destination:
+334	c000369c	Route:
+335	c00036c4	Repeater:
+336	c00036ec	RX Frequency:
+337	c0003714	Message:
+338	c000373c	Time stamp:
+339	c0003764	LAT:
+340	c000378c	LON:
+341	c00037b4	ALT:
+342	c00037dc	GL:
+343	c0003804	DIST:
+344	c000382c	SPEED:
+345	c0003854	C:
+346	c000387c	Name:
+347	c00038a4	BD Address:
+348	c00038cc	Class of Device:
+349	c00038f4	Free     : 
+350	c000391c	(REC : 
+351	c0003944	Capacity : 
+352	c000396c	No Data
+353	c0003994	Target Point:
+354	c00039bc	Direction:
+355	c00039e4	Distance:
+356	c0003a0c	<Sort>
+357	c0003a34	by Name
+358	c0003a5c	by Date/Time
+359	c0003a84	Position
+360	c0003aac	Altitude
+361	c0003ad4	Copy to My Position
+362	c0003afc	Copy to APRS Object
+363	c0003b24	To:
+364	c0003b4c	Message text:
+365	c0003b74	TX Rate:
+366	c0003b9c	Text:
+367	c0003bc4	Type:
+368	c0003bec	Total Hops:
+369	c0003c14	Name:
+370	c0003c3c	Type:
+371	c0003c64	Method:
+372	c0003c8c	Comment:
+373	c0003cb4	Level:    
+374	c0003cdc	Market Code
+375	c0003d04	Serial Number
+376	c0003d2c	Main CPU

@@ -1,0 +1,36 @@
+/* TH-D74 DSP patch layout.
+ *  L2FREE  0x11834000-0x1183FFFF : verified unused L2 SRAM (fast)  -> RX, hook, entry, synth render, osc banks, libgcc
+ *  DDRFREE 0xC2026000-0xC209FFDF : unused tail of the DSP image window (loaded at boot) -> mbelib decode, tables, stack
+ * Cross-region calls use -mlong-calls. */
+MEMORY
+{
+  L2FREE  (rwx) : ORIGIN = 0x11834000, LENGTH = 0xC000
+  DDRFREE (rwx) : ORIGIN = 0xC2026000, LENGTH = 0x79FE0
+}
+ENTRY(dmr_hook)
+orig_feeder = 0x11815420;
+SECTIONS
+{
+  .l2text : {
+    *entry.o(.text) *hook.o(.text .text.*) *dmr_rx.o(.text .text.*) *(.l2text)
+    /* per-frame vocoder code: cold L1P from DDR cost ~50k cycles/stage -> keep in L2 */
+    *(.text.mbe_decodeAmbe2450Parms) *(.text.mbe_spectralAmpEnhance) *(.text.mbe_moveMbeParms)
+    *(.text.mbe_useLastMbeParms)
+    *mini_libc.o(.text .text.m_sincosf .text.m_sinf .text.m_cosf)
+    /* m_powf / m_logf / m_expf / m_sqrtf / m_fabsf / m_rand: per voice frame (not per block) -> DDR */
+  } > L2FREE
+  .l2rodata : { *hook.o(.rodata .rodata.* .const*) *dmr_rx.o(.rodata .rodata.* .const*) } > L2FREE
+  .l2data   : { } > L2FREE
+  /* data placement (L2 vs DDR) measured to make no difference (2026-12-11); L2 is kept for per-block code */
+  .l2bss (NOLOAD) : { *entry.o(.bss) *(.l2bss) } > L2FREE
+  __l2_end = .;
+
+  .ddrtext   : { *(.ddrtext) *(.text .text.*) } > DDRFREE
+  .ddrrodata : { *(.rodata .rodata.* .const .const.*) } > DDRFREE
+  .ddrdata   : { *(.data .data.* .neardata .neardata.* .fardata .fardata.*) } > DDRFREE
+  .ddrbss (NOLOAD) : { *(.ddrbss) *(.bss .bss.* .far .far.* COMMON) } > DDRFREE
+  __ddr_end = .;
+  dmr_stack_top = dmr_stack + 0x4000;
+  dmr_txstack_top = dmr_txstack + 0x4000;
+  /DISCARD/ : { *(.comment) *(.c6xabi.attributes) *(.note*) }
+}

@@ -1,0 +1,519 @@
+/*
+ * DMR receiver core (see dmr_rx.h).
+ *
+ * Signal chain per 48 kHz input sample:
+ *   RRC matched filter (81 taps) -> history ring -> BS sync correlator
+ *   (24 symbol-spaced taps, variance-normalised) -> peak picker.
+ * On a BS voice sync (burst A) the burst is sliced using gain/offset fitted
+ * on the sync symbols, and bursts B..F of the superframe are scheduled on the
+ * 60 ms flywheel (with a small timing search, decision-directed re-fit).
+ * Each voice burst yields 3 x 72-bit AMBE+2 frames -> de-interleaved -> callback.
+ *
+ * The AMBE interleave tables rW/rX/rY/rZ are from DSD (ISC licence,
+ * Copyright (C) 2010 DSD Author).
+ */
+#include "dmr_rx.h"
+#include "dmr_rrc.h"
+
+/* rarely executed code -> DDR on the DSP (L2 is nearly full) */
+#ifdef __TMS320C6X__
+#define RX_COLD __attribute__((section(".ddrtext"), noinline))
+#define RX_COLDDATA __attribute__((section(".ddrbss")))
+#else
+#define RX_COLD
+#define RX_COLDDATA
+#endif
+
+#define BS_VOICE_SYNC  0x755FD7DF75F7ULL     /* BS-sourced voice; BS data = symbol-negated */
+#ifndef DMR_SYNC_THR
+#define DMR_SYNC_THR   0.86f                 /* real syncs ~0.98; noise false-hit rate ~2.7/s at 0.80 */
+#endif
+#define SYNC_THR2      (DMR_SYNC_THR * DMR_SYNC_THR)
+#define FLY_SPACING    2880u                 /* 60 ms: same timeslot, next burst */
+#ifndef DMR_FLY_SEARCH
+#ifdef __TMS320C6X__
+#define DMR_FLY_SEARCH 1                     /* on-radio stream is continuous: timing is exact */
+#else
+#define DMR_FLY_SEARCH 3                     /* host tests use gappy USB recordings */
+#endif
+#endif
+#define DUE_AFTER      600u                  /* samples after sync end until burst complete */
+
+static const signed char rW[36] = {0,1,0,1,0,1, 0,1,0,1,0,1, 0,1,0,1,0,1, 0,1,0,1,0,2, 0,2,0,2,0,2, 0,2,0,2,0,2};
+static const signed char rX[36] = {23,10,22,9,21,8, 20,7,19,6,18,5, 17,4,16,3,15,2, 14,1,13,0,12,10, 11,9,10,8,9,7, 8,6,7,5,6,4};
+static const signed char rY[36] = {0,2,0,2,0,2, 0,2,0,3,0,3, 1,3,1,3,1,3, 1,3,1,3,1,3, 1,3,1,3,1,3, 1,3,1,3,1,3};
+static const signed char rZ[36] = {5,3,4,2,3,1, 2,0,1,13,0,12, 22,11,21,10,20,9, 19,8,18,7,17,6, 16,5,15,4,14,3, 13,2,12,1,11,0};
+
+static signed char sync_sym[24];
+static float sync_symf[24];
+static uint32_t sf_counter;
+
+#define YAT(rx, tt) DMR_YAT(rx, tt)
+
+static int slice(float v)
+{
+    if (v >= 2.0f) return 3;
+    if (v >= 0.0f) return 1;
+    if (v >= -2.0f) return -1;
+    return -3;
+}
+
+static int sym2dibit(int s) { return s == 3 ? 1 : s == 1 ? 0 : s == -1 ? 2 : 3; }
+
+/* least squares y = g*s + c over n points; returns residual sum of squares */
+static float ls_fit(const float *yv, const float *s, int n, float *g, float *c)
+{
+    float sy = 0, ss = 0, s1 = 0, y1 = 0, r = 0;
+    int i;
+    for (i = 0; i < n; i++) { sy += s[i] * yv[i]; ss += s[i] * s[i]; s1 += s[i]; y1 += yv[i]; }
+    {
+        float den = n * ss - s1 * s1;
+        if (den <= 0.0f) { *g = 0; *c = 0; return 1e30f; }
+        *g = (n * sy - s1 * y1) / den;
+        *c = (y1 - *g * s1) / n;
+    }
+    for (i = 0; i < n; i++) { float e = yv[i] - (*g * s[i] + *c); r += e * e; }
+    return r;
+}
+
+/* sample offsets of the 108 payload symbols relative to ts (last sync-field symbol) */
+static int32_t pay_off[108];
+static void init_pay_off(void)
+{
+    int j;
+    for (j = 0; j < 108; j++) pay_off[j] = j < 54 ? -(77 - j) * DMR_SPS : (j - 54 + 1) * DMR_SPS;
+}
+#define payload_time(ts, j) ((uint32_t)((ts) + (uint32_t)pay_off[j]))
+
+static float slice_err(dmr_rx_t *rx, uint32_t ts, float g, float c)
+{
+    float e = 0, ig = 1.0f / g;
+    int j;
+    for (j = 0; j < 108; j++) {
+        float v = (YAT(rx, payload_time(ts, j)) - c) * ig;
+        float d = v - (float)slice(v);
+        e += d * d;
+    }
+    return e;
+}
+
+static char s_fr[4][24];
+
+RX_COLD static void emit_frames(dmr_rx_t *rx, const unsigned char dib[108], int burst)
+{
+    int f, i;
+    for (f = 0; f < 3; f++) {
+        char (*fr)[24] = s_fr;
+        for (i = 0; i < 4 * 24; i++) ((char *)fr)[i] = 0;
+        for (i = 0; i < 36; i++) {
+            int d = dib[f * 36 + i];
+            fr[(int)rW[i]][(int)rX[i]] = (char)((d >> 1) & 1);
+            fr[(int)rY[i]][(int)rZ[i]] = (char)(d & 1);
+        }
+        rx->n_frames++;
+        if (rx->voice_cb) rx->voice_cb(rx->ctx, fr, burst, f);
+    }
+}
+
+/* scratch kept static: the DSP task stack is small and of unknown size */
+static float s_yv[108], s_sv[108], s_ys[24], s_ss[24];
+static unsigned char s_dib[108];
+
+static void decode_burst(dmr_rx_t *rx, dmr_pend_t *p)
+{
+    float g = p->g, c = p->b, best_e = 1e30f, *yv = s_yv, *sv = s_sv;
+    int d, best_d = 0, j;
+    unsigned char *dib = s_dib;
+
+    if (p->burst == 0) {
+        /* timing + levels from the 24 known sync symbols */
+        for (d = -DMR_FLY_SEARCH; d <= DMR_FLY_SEARCH; d++) {
+            float *ys = s_ys, *ss = s_ss, gg, cc, r;
+            int k;
+            for (k = 0; k < 24; k++) { ys[k] = YAT(rx, p->ts + d - (uint32_t)(23 - k) * DMR_SPS); ss[k] = sync_sym[k]; }
+            r = ls_fit(ys, ss, 24, &gg, &cc);
+            if (gg > 0 && r / (gg * gg) < best_e) { best_e = r / (gg * gg); best_d = d; g = gg; c = cc; }
+        }
+        /* hand levels to the flywheel bursts of this superframe */
+        for (j = 0; j < DMR_MAXPEND; j++)
+            if (rx->pend[j].used && rx->pend[j].burst > 0 && rx->pend[j].sf == p->sf) {
+                rx->pend[j].g = g; rx->pend[j].b = c; rx->pend[j].have_lv = 1;
+            }
+    } else {
+        if (!p->have_lv || !(g > 0)) return;      /* no level estimate */
+        for (d = -p->search; d <= p->search; d++) {
+            float e = slice_err(rx, p->ts + d, g, c);
+            if (e < best_e) { best_e = e; best_d = d; }
+        }
+        /* decision-directed refit */
+        {
+            float ig = 1.0f / g;
+            for (j = 0; j < 108; j++) {
+                yv[j] = YAT(rx, payload_time(p->ts + best_d, j));
+                sv[j] = (float)slice((yv[j] - c) * ig);
+            }
+        }
+        { float gg, cc; ls_fit(yv, sv, 108, &gg, &cc); if (gg > 0) { g = gg; c = cc; } }
+    }
+    {
+        float ig = 1.0f / g;
+        for (j = 0; j < 108; j++) {
+            float v = (YAT(rx, payload_time(p->ts + best_d, j)) - c) * ig;
+            dib[j] = (unsigned char)sym2dibit(slice(v));
+        }
+    }
+    rx->n_voice_bursts++;
+    if (rx->event_cb)
+        rx->event_cb(rx->ctx, DMR_EV_VOICE_BURST, p->ts + best_d, (float)p->burst, g,
+                     slice_err(rx, p->ts + best_d, g, c) / 108.0f);
+    emit_frames(rx, dib, p->burst);
+}
+
+
+/* ---------------- Link Control (Voice LC Header / Terminator with LC) ----------------
+ * BPTC(196,96): de-interleave index (a*181) % 196, data bits at 4..11, 16..26, ..., 121..131.
+ * RS(12,9) over GF(256) (poly 0x11D), syndromes at alpha^1..alpha^3 must be zero after
+ * removing the CRC mask (0x969696 header, 0x999999 terminator). Validated on hotspot
+ * captures (tools/dmr_lc.py). No Hamming correction yet: errored bursts are rejected. */
+static unsigned char gf_exp[512] RX_COLDDATA, gf_log[256] RX_COLDDATA, bptc_idx[196] RX_COLDDATA;
+static int lc_tables_ok;
+
+RX_COLD static void lc_tables(void)
+{
+    int i, x = 1;
+    for (i = 0; i < 255; i++) { gf_exp[i] = (unsigned char)x; gf_log[x] = (unsigned char)i; x <<= 1; if (x & 0x100) x ^= 0x11D; }
+    for (i = 255; i < 512; i++) gf_exp[i] = gf_exp[i - 255];
+    for (i = 0; i < 196; i++) bptc_idx[i] = (unsigned char)((i * 181) % 196);
+    lc_tables_ok = 1;
+}
+
+static unsigned gmul(unsigned a, unsigned b) { return (a && b) ? gf_exp[gf_log[a] + gf_log[b]] : 0; }
+
+static unsigned char s_bits[216] RX_COLDDATA;
+
+RX_COLD static void decode_lc(dmr_rx_t *rx, const unsigned char *bits, int dt)
+{
+    static const unsigned char ranges[9][2] = {{4,11},{16,26},{31,41},{46,56},{61,71},{76,86},{91,101},{106,116},{121,131}};
+    unsigned char raw[196], by[12];
+    int i, r, k = 0, j;
+    for (i = 0; i < 98; i++) { raw[i] = bits[i]; raw[98 + i] = bits[118 + i]; }
+    for (i = 0; i < 12; i++) by[i] = 0;
+    for (r = 0; r < 9; r++)
+        for (i = ranges[r][0]; i <= ranges[r][1]; i++, k++)
+            if (raw[bptc_idx[i]]) by[k >> 3] |= (unsigned char)(0x80 >> (k & 7));
+    {
+        unsigned m = dt == 1 ? 0x96 : 0x99, syn = 0;
+        by[9] ^= m; by[10] ^= m; by[11] ^= m;
+        for (j = 1; j <= 3; j++) {
+            unsigned sum = 0;
+            for (i = 0; i < 12; i++) sum = gmul(sum, gf_exp[j]) ^ by[i];
+            syn |= sum;
+        }
+        if (syn) { rx->n_lc_bad++; return; }
+    }
+    rx->n_lc_ok++;
+    if (rx->lc_cb)
+        rx->lc_cb(rx->ctx, dt, by[0] & 0x3F, by[1],
+                  ((uint32_t)by[3] << 16) | ((uint32_t)by[4] << 8) | by[5],
+                  ((uint32_t)by[6] << 16) | ((uint32_t)by[7] << 8) | by[8]);
+}
+
+/* data burst: levels from the (negated) sync, slot type first, full slice only for dt 1/2 */
+RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
+{
+    float g = 0, c = 0, best_e = 1e30f, ig;
+    int d, best_d = 0, j, dt;
+    for (d = -DMR_FLY_SEARCH; d <= DMR_FLY_SEARCH; d++) {
+        float *ys = s_ys, *ss = s_ss, gg, cc, r;
+        int k;
+        for (k = 0; k < 24; k++) { ys[k] = YAT(rx, p->ts + d - (uint32_t)(23 - k) * DMR_SPS); ss[k] = -(float)sync_sym[k]; }
+        r = ls_fit(ys, ss, 24, &gg, &cc);
+        if (gg > 0 && r / (gg * gg) < best_e) { best_e = r / (gg * gg); best_d = d; g = gg; c = cc; }
+    }
+    if (!(g > 0)) return;
+    ig = 1.0f / g;
+    /* slot type = payload dibits 49..58 (bits 98..117); data type = bits 102..105 */
+    for (j = 49; j < 59; j++) {
+        int dib = sym2dibit(slice((YAT(rx, payload_time(p->ts + best_d, j)) - c) * ig));
+        s_bits[2 * j] = (unsigned char)((dib >> 1) & 1); s_bits[2 * j + 1] = (unsigned char)(dib & 1);
+    }
+    dt = (s_bits[102] << 3) | (s_bits[103] << 2) | (s_bits[104] << 1) | s_bits[105];
+    if (dt != 1 && dt != 2) return;
+    for (j = 0; j < 108; j++) {
+        int dib;
+        if (j >= 49 && j < 59) continue;
+        dib = sym2dibit(slice((YAT(rx, payload_time(p->ts + best_d, j)) - c) * ig));
+        s_bits[2 * j] = (unsigned char)((dib >> 1) & 1); s_bits[2 * j + 1] = (unsigned char)(dib & 1);
+    }
+    if (!lc_tables_ok) lc_tables();
+    decode_lc(rx, s_bits, dt);
+}
+
+RX_COLD static void add_pend(dmr_rx_t *rx, uint32_t ts, int burst, int search, uint32_t sf)
+{
+    int i;
+    for (i = 0; i < DMR_MAXPEND; i++) {
+        if (!rx->pend[i].used) {
+            rx->pend[i].used = 1; rx->pend[i].ts = ts; rx->pend[i].due = ts + DUE_AFTER;
+            rx->pend[i].burst = (signed char)burst; rx->pend[i].search = (short)search;
+            rx->pend[i].sf = sf; rx->pend[i].have_lv = 0; rx->pend[i].g = 0; rx->pend[i].b = 0;
+            return;
+        }
+    }
+}
+
+#define POL_SPACING_TOL 24
+#define POL_FLIP_SCORE  3
+
+RX_COLD static int near60(uint32_t a, uint32_t b)
+{
+    int32_t d = (int32_t)(a - b) - (int32_t)FLY_SPACING;
+    return d > -POL_SPACING_TOL && d < POL_SPACING_TOL;
+}
+
+/* CACH (12 symbols before the burst) -> TACT bits AT, TC, LS1, LS0 + Hamming H0..H2 at CACH bits
+   0, 4, 8, 12, 14, 18, 22 (MMDVM DMRTX::createCACH); levels from a fit to the 24 sync symbols */
+RX_COLD static void cach_tact(dmr_rx_t *rx, uint32_t ts, int sign)
+{
+    float ys[24], ss[24], g, c, ig;
+    int k, b[24], at, tc, ls1, ls0;
+    for (k = 0; k < 24; k++) { ys[k] = YAT(rx, ts - (uint32_t)(23 - k) * DMR_SPS); ss[k] = (float)(sign * sync_sym[k]); }
+    ls_fit(ys, ss, 24, &g, &c);
+    if (!(g > 0)) return;
+    ig = 1.0f / g;
+    for (k = 0; k < 12; k++) {
+        int d = sym2dibit(slice((YAT(rx, ts - (uint32_t)(89 - k) * DMR_SPS) - c) * ig));
+        b[2 * k] = (d >> 1) & 1; b[2 * k + 1] = d & 1;
+    }
+    at = b[0]; tc = b[4]; ls1 = b[8]; ls0 = b[12];
+    if (b[14] != (at ^ tc ^ ls1) || b[18] != (tc ^ ls1 ^ ls0) || b[22] != (at ^ tc ^ ls0)) { rx->n_cach_bad++; return; }
+    rx->n_cach_ok++;
+    rx->cach_ts = ts; rx->cach_tc = tc; rx->cach_new = 1;
+}
+
+RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2)
+{
+    int i;
+    cach_tact(rx, ts, sign);
+    /* polarity check: same-sign syncs 60 ms apart (same slot; the other slot's
+       syncs interleave at 30 ms, so look at the last two) are data/idle bursts */
+    if (sign > 0) {
+        if ((rx->pos_n > 0 && near60(ts, rx->pos_ts[0])) || (rx->pos_n > 1 && near60(ts, rx->pos_ts[1]))) rx->inv_score++;
+        rx->pos_ts[1] = rx->pos_ts[0]; rx->pos_ts[0] = ts; if (rx->pos_n < 2) rx->pos_n++;
+    } else {
+        if (((rx->neg_n > 0 && near60(ts, rx->neg_ts[0])) || (rx->neg_n > 1 && near60(ts, rx->neg_ts[1]))) && rx->inv_score > 0)
+            rx->inv_score--;
+        rx->neg_ts[1] = rx->neg_ts[0]; rx->neg_ts[0] = ts; if (rx->neg_n < 2) rx->neg_n++;
+    }
+    if (rx->inv_score >= POL_FLIP_SCORE) {
+        rx->pol = -rx->pol;
+        rx->inv_score = 0;
+        rx->n_pol_flips++;
+        rx->pos_n = rx->neg_n = 0;
+        rx->trk = 0;
+        for (i = 0; i < DMR_MAXPEND; i++) rx->pend[i].used = 0;
+        return;
+    }
+    /* a sync at a flywheel slot ends that superframe's remaining flywheel bursts */
+    for (i = 0; i < DMR_MAXPEND; i++) {
+        dmr_pend_t *p = &rx->pend[i];
+        if (p->used && p->burst > 0) {
+            int32_t dt = (int32_t)(ts - p->ts);
+            if (dt > -40 && dt < 40) {
+                int k;
+                uint32_t id = p->sf;
+                for (k = 0; k < DMR_MAXPEND; k++)
+                    if (rx->pend[k].used && rx->pend[k].burst > 0 && rx->pend[k].sf == id)
+                        rx->pend[k].used = 0;
+                if (rx->event_cb) rx->event_cb(rx->ctx, DMR_EV_SUPERFRAME_END, ts, 0, 0, 0);
+            }
+        }
+    }
+    if (rx->sync_only) {
+        if (sign > 0) rx->n_sync_voice++; else rx->n_sync_data++;
+        return;
+    }
+    if (sign > 0) {
+        uint32_t sf = ++sf_counter;
+        int m;
+        rx->n_sync_voice++;
+        if (rx->event_cb) rx->event_cb(rx->ctx, DMR_EV_SYNC_VOICE, ts, c2, 0, 0);
+        add_pend(rx, ts, 0, 3, sf);
+        for (m = 1; m <= 5; m++) add_pend(rx, ts + FLY_SPACING * (uint32_t)m, m, DMR_FLY_SEARCH, sf);
+    } else {
+        rx->n_sync_data++;
+        if (rx->event_cb) rx->event_cb(rx->ctx, DMR_EV_SYNC_DATA, ts, c2, 0, 0);
+        if (rx->lc_cb) add_pend(rx, ts, -1, DMR_FLY_SEARCH, 0);
+    }
+}
+
+/* restart the sample stream after a gap (keeps learned polarity) */
+RX_COLD void dmr_rx_restart(dmr_rx_t *rx)
+{
+    unsigned i;
+    for (i = 0; i < DMR_MAXPEND; i++) rx->pend[i].used = 0;
+    for (i = 0; i < 256; i++) rx->xin[i] = 0;
+    for (i = 0; i < DMR_SPS * 48; i++) ((float *)rx->ph)[i] = 0;
+    for (i = 0; i < DMR_SPS * (1 + DMR_MAXAUX); i++) { ((double *)rx->ph_s)[i] = 0; ((double *)rx->ph_q)[i] = 0; }
+    rx->trk = 0; rx->pos_n = rx->neg_n = 0; rx->inv_score = 0;
+    for (i = 0; i < DMR_MAXAUX; i++) rx->aux_trk[i] = 0;
+}
+
+RX_COLD int dmr_rx_add_sync(dmr_rx_t *rx, const signed char *sym, int len, float thr, dmr_aux_cb cb, void *ctx)
+{
+    int a = rx->n_aux, k;
+    float m = 0, en = 0;
+    if (a >= DMR_MAXAUX || len < 4 || len > 24) return -1;
+    for (k = 0; k < len; k++) m += sym[k];
+    m /= (float)len;
+    for (k = 0; k < 24; k++) rx->aux_sym[a][k] = 0;
+    for (k = 0; k < len; k++) {
+        float v = (float)sym[k] - m;
+        rx->aux_sym[a][24 - len + k] = v;
+        en += v * v;
+    }
+    rx->aux_thr2e[a] = thr * thr * en;
+    rx->aux_ien[a] = 1.0f / en;
+    rx->aux_head[a] = 24 - len;
+    rx->aux_ilen[a] = 1.0f / (float)len;
+    rx->aux_trk[a] = 0;
+    rx->aux_cb[a] = cb; rx->aux_ctx[a] = ctx;
+    rx->n_aux = a + 1;
+    return 0;
+}
+
+RX_COLD void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void *ctx)
+{
+    unsigned i;
+    unsigned char *z = (unsigned char *)rx;
+    for (i = 0; i < sizeof(*rx); i++) z[i] = 0;
+    rx->voice_cb = vcb; rx->event_cb = ecb; rx->ctx = ctx;
+    rx->allow_decode = 1;
+    rx->pol = 1.0f;
+    init_pay_off();
+    for (i = 0; i < 24; i++) {
+        unsigned d = (unsigned)((BS_VOICE_SYNC >> (46 - 2 * i)) & 3u);
+        sync_sym[i] = (signed char)(d == 1 ? 3 : d == 0 ? 1 : d == 2 ? -1 : -3);
+        sync_symf[i] = (float)sync_sym[i];
+    }
+}
+
+void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n)
+{
+    int s, k, i, a;
+    for (s = 0; s < n; s++) {
+        uint32_t t = rx->t;
+        unsigned xi = t & 127u, ph = t % DMR_SPS, pi = (t / DMR_SPS) % 24u;
+        float acc, corr = 0, sum = 0, sq = 0, e, v = rx->pol * (float)x[s];
+        const float *w;
+        float *r;
+        rx->xin[xi] = v; rx->xin[xi + 128] = v;
+        /* symmetric FIR over a contiguous window w[0]=x[t-80] .. w[80]=x[t] */
+        w = &rx->xin[xi + 128 - (DMR_RRC_NTAPS - 1)];
+        {
+            /* 40 symmetric pairs, 4 independent partial sums (breaks the ADDSP latency chain) */
+            float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+            const float *hh = dmr_rrc_taps, *lo = w, *hi = w + DMR_RRC_NTAPS - 1;
+#pragma GCC unroll 10
+            for (k = 0; k < (DMR_RRC_NTAPS - 1) / 2; k += 4) {
+                a0 += hh[k]     * (lo[k]     + hi[-k]);
+                a1 += hh[k + 1] * (lo[k + 1] + hi[-k - 1]);
+                a2 += hh[k + 2] * (lo[k + 2] + hi[-k - 2]);
+                a3 += hh[k + 3] * (lo[k + 3] + hi[-k - 3]);
+            }
+            acc = (a0 + a1) + (a2 + a3) + dmr_rrc_taps[(DMR_RRC_NTAPS - 1) / 2] * w[(DMR_RRC_NTAPS - 1) / 2];
+        }
+        YAT(rx, t) = acc;
+
+        /* per-phase symbol ring: last 24 symbols at this sample phase, contiguous; running window sums */
+        r = rx->ph[ph];
+        {
+            double *S = rx->ph_s[ph], *Q = rx->ph_q[ph];
+            float old = r[pi], a2 = acc * acc;
+            S[0] += (double)acc - (double)old; Q[0] += (double)a2 - (double)(old * old);
+            for (a = 0; a < rx->n_aux; a++) {         /* symbol leaving a length-L window: L back = r[pi + 24 - L] */
+                float lv = r[pi + rx->aux_head[a]];
+                S[1 + a] += (double)acc - (double)lv; Q[1 + a] += (double)a2 - (double)(lv * lv);
+            }
+            r[pi] = acc; r[pi + 24] = acc;
+            r = &r[pi + 1];                       /* r[0..23] = oldest..newest */
+            if (pi == 23u) {                      /* exact recompute once per ring turn */
+                double s0 = 0, q0 = 0;
+                for (k = 0; k < 24; k++) {
+                    s0 += (double)r[k]; q0 += (double)(r[k] * r[k]);
+                    for (a = 0; a < rx->n_aux; a++)
+                        if (k == rx->aux_head[a]) { S[1 + a] = -s0 + (double)r[k]; Q[1 + a] = -q0 + (double)(r[k] * r[k]); }
+                }
+                for (a = 0; a < rx->n_aux; a++) { S[1 + a] += s0; Q[1 + a] += q0; }
+                S[0] = s0; Q[0] = q0;
+            }
+        }
+
+        if (t >= 24 * DMR_SPS + DMR_RRC_NTAPS) {
+            {
+                float c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+                for (k = 0; k < 24; k += 4) {
+                    c0 += sync_symf[k] * r[k];         c1 += sync_symf[k + 1] * r[k + 1];
+                    c2 += sync_symf[k + 2] * r[k + 2]; c3 += sync_symf[k + 3] * r[k + 3];
+                }
+                corr = (c0 + c1) + (c2 + c3); sum = (float)rx->ph_s[ph][0]; sq = (float)rx->ph_q[ph][0];
+            }
+            /* extra patterns (YSF, M17, ...): Pearson correlation over their window (pattern zero-mean, so the
+               window mean drops out of the cross term; window sums from the running totals) */
+            for (a = 0; a < rx->n_aux; a++) {
+                const float *ps = rx->aux_sym[a];
+                float ca, c0 = 0, c1 = 0, sa = (float)rx->ph_s[ph][1 + a], qa = (float)rx->ph_q[ph][1 + a], ea;
+                int h = rx->aux_head[a];
+                for (k = h; k + 1 < 24; k += 2) { c0 += ps[k] * r[k]; c1 += ps[k + 1] * r[k + 1]; }
+                if (k < 24) c0 += ps[k] * r[k];
+                ca = c0 + c1;
+                ea = qa - sa * sa * rx->aux_ilen[a];
+                if (ea > 1e-3f && ca * ca > rx->aux_thr2e[a] * ea) {
+                    float c2 = ca * ca / ea;
+                    if (!rx->aux_trk[a] || c2 > rx->aux_best[a]) {
+                        rx->aux_best[a] = c2; rx->aux_t[a] = t; rx->aux_sign[a] = ca > 0 ? 1 : -1;
+                    }
+                    rx->aux_trk[a] = 1;
+                }
+                if (rx->aux_trk[a] && (t - rx->aux_t[a]) > 6) {
+                    rx->aux_trk[a] = 0;
+                    rx->aux_cb[a](rx->aux_ctx[a], rx->aux_t[a], rx->aux_sign[a], rx->aux_best[a] * rx->aux_ien[a]);
+                }
+            }
+            if (rx->dmr_off) { rx->t = t + 1; continue; }
+            e = sq - sum * sum * (1.0f / 24.0f);   /* variance * 24 */
+            if (e > 1e-3f && corr * corr > SYNC_THR2 * 216.0f * e) {
+                float c2 = corr * corr / (e * 216.0f);   /* only on candidate peaks */
+                if (!rx->trk || c2 > rx->trk_best) {
+                    rx->trk_best = c2; rx->trk_t = t; rx->trk_sign = corr > 0 ? 1 : -1;
+                }
+                rx->trk = 1;
+            }
+            if (rx->trk && (t - rx->trk_t) > 6) {
+                rx->trk = 0;
+                on_sync(rx, rx->trk_t, rx->trk_sign, rx->trk_best);
+            }
+        }
+        rx->t = t + 1;
+    }
+    /* service due burst decodes once per block; at most one per call to bound the
+       worst-case block time (others wait <= 0.5 ms, well inside the ring look-back).
+       Burst A (sync) entries first so their levels propagate to B..F. */
+    {
+        int best = -1;
+        for (i = 0; i < DMR_MAXPEND; i++) {
+            dmr_pend_t *p = &rx->pend[i];
+            if (p->used && (int32_t)(rx->t - p->due) >= 0 &&
+                (best < 0 || p->burst < rx->pend[best].burst ||
+                 (p->burst == rx->pend[best].burst && (int32_t)(p->due - rx->pend[best].due) < 0)))
+                best = i;
+        }
+        if (best >= 0 && rx->allow_decode) {
+            uint32_t t0 = rx->tsc ? rx->tsc() : 0;
+            if (rx->pend[best].burst < 0) decode_data_burst(rx, &rx->pend[best]);
+            else decode_burst(rx, &rx->pend[best]);
+            rx->pend[best].used = 0; rx->busy = 1;
+            if (rx->tsc) { uint32_t dt = rx->tsc() - t0; if (dt > rx->dec_cyc_max) rx->dec_cyc_max = dt; }
+        }
+    }
+}

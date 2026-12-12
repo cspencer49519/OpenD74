@@ -1,0 +1,27 @@
+functions found: 6947
+
+===== literal-pool pointers to the checkbyte address (flash & ddr) =====
+0x60200062 :
+0x00200062 :
+  @c0150374
+0xc0000062 :
+  @c0027ad0
+0x60200040 :
+0xc0000040 :
+
+===== literal-pool pointers to checkbyte VALUES 0x15bc / 0xbc15 =====
+
+===== copy descriptors at header (confirm load address) =====
+  [c00000c0] = 60200000
+  [c00000c4] = 61000000
+  [c00000c8] = c0000000
+  [c00000cc] = 00500000
+  [c00000d0] = 00300000
+  [c00000d4] = ffffffff
+  [c00000d8] = ffffffff
+  [c00000dc] = ffffffff
+  [c00000e0] = 60200000
+  [c00000e4] = 60600000
+  [c00000e8] = c0000000
+  [c00000ec] = 00500000
+  [c00000f0] = 00300000

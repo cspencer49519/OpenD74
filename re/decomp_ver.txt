@@ -1,0 +1,36 @@
+
+########## literal pool @ c0027ad4 value=c00000a0
+  ref from c0027a54 in FUN_c0027a50
+
+---- FUN_c0027a50 @ c0027a50 ----
+
+undefined4 FUN_c0027a50(undefined4 param_1,undefined4 param_2)
+
+{
+  undefined4 unaff_r7;
+  
+  FUN_c00105de(param_1,DAT_c0027ad4,param_2);
+  return unaff_r7;
+}
+
+
+
+########## literal pool @ c0027adc value=60e00000
+  ref from c0027a7a in FUN_c0027a70
+
+---- FUN_c0027a70 @ c0027a70 ----
+
+/* WARNING: Removing unreachable block (ram,0xc0027a7e) */
+
+undefined8 FUN_c0027a70(void)
+
+{
+  undefined4 unaff_r7;
+  
+  return CONCAT44(unaff_r7,DAT_c0027adc);
+}
+
+
+
+########## literal pool @ c0027ae0 value=61c00000
+  ref from c0027a7e in FUN_c0027a70

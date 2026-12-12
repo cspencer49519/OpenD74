@@ -1,0 +1,33 @@
+
+########## c00c2cc8 -> FUN_c00c2cc8
+
+longlong FUN_c00c2cc8(void)
+
+{
+  int iVar1;
+  int iVar2;
+  int iVar3;
+  uint uVar4;
+  uint in_r3;
+  uint uVar5;
+  int *piVar6;
+  
+  iVar2 = DAT_c00c2fb0;
+  iVar1 = DAT_c00c2ec4;
+  uVar4 = *(uint *)(DAT_c00c2ec4 + 0x24) >> 8;
+  uVar5 = uVar4 & 0xff;
+  iVar3 = DAT_c00c2fb0;
+  if (0x7f < uVar5) {
+    piVar6 = (int *)(DAT_c00c2fb4 + (*(uint *)(DAT_c00c2ec4 + 0x24) & 0xf) * 8);
+    if ((uVar4 & 0xff) < (uint)*(ushort *)(piVar6 + 1)) {
+      iVar3 = FUN_c00c2a24();
+      iVar3 = (**(code **)(*piVar6 + uVar5 * 0x54 + iVar3 * 4 + DAT_c00c2ffc))(iVar1 + 0x24);
+    }
+  }
+  if (iVar3 != iVar2) {
+    FUN_c00c2a1a(*(undefined1 *)(iVar1 + 0x15),iVar3);
+  }
+  return (ulonglong)in_r3 << 0x20;
+}
+
+

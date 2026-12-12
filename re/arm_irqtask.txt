@@ -1,0 +1,50 @@
+
+########## c001d6b2 -> FUN_c001d6b2
+
+undefined8 FUN_c001d6b2(int param_1)
+
+{
+  undefined4 uVar1;
+  undefined4 unaff_r7;
+  
+  if ((((((param_1 - 0xbU < 2) || (param_1 == 0x13)) || (param_1 == 0x19)) ||
+       ((param_1 - 0x1cU < 3 || (param_1 == 0x20)))) ||
+      ((param_1 - 0x2aU < 9 || ((param_1 == 0x35 || (param_1 == 0x3d)))))) || (param_1 - 0x4aU < 7))
+  {
+    uVar1 = FUN_c004d190();
+    return CONCAT44(unaff_r7,uVar1);
+  }
+  return CONCAT44(unaff_r7,0xffffffef);
+}
+
+
+
+########## c003965a -> FUN_c003965a
+
+undefined4 FUN_c003965a(undefined4 param_1)
+
+{
+  undefined4 unaff_r7;
+  
+  if (*DAT_c00396a8 == '\x02') {
+    return param_1;
+  }
+  FUN_c007833e();
+  return unaff_r7;
+}
+
+
+
+########## c001d6a2 -> FUN_c001d6a2
+
+ulonglong FUN_c001d6a2(void)
+
+{
+  undefined4 unaff_r7;
+  undefined1 auStack_88 [128];
+  
+  FUN_c004d178(auStack_88 + 0x80);
+  return CONCAT44(unaff_r7,unaff_r7) & 0xffffffff0000ffff;
+}
+
+

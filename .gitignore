@@ -1,0 +1,85 @@
+# ---- environments / toolchains (rebuildable: scripts/build_toolchain.sh, requirements.txt)
+.venv/
+toolchain/
+__pycache__/
+*.pyc
+
+# ---- OS / editor noise
+.DS_Store
+*.swp
+*~
+
+# ---- vendor material (Kenwood updaters, firmware dumps) — obtain the official
+#      updater and extract with tools/thd74fw.py (see README)
+TH-D74_V1*/
+TH-D74_V1*.zip
+*.exe
+*.chm
+re/v111/
+re/v111_patched/
+re/archive_fw/
+re/mod1/
+re/verify/
+re/decomp/
+
+# ---- large regenerable disassembly listings (commands in README / PLAN.md)
+re/*_objdump.txt
+
+# ---- Ghidra project databases (scripts in re/ghidra_scripts are versioned)
+re/ghidra_proj/
+
+# ---- third-party reference clones (URLs listed in README "References")
+ref/
+thd74/
+
+# ---- build outputs (patched DSP images contain Kenwood code; rebuild with make)
+build/
+*.o
+*.elf
+dmr/test/dmr_test
+dmr/test/hook_sim
+dmr/test/voc_compare
+dmr/test/ambe_file
+dmr/test/*.log
+
+# ---- recordings (large; include over-the-air audio of third parties)
+captures/
+*.wav
+
+# ---- research scratch (full firmware decompiles = vendor-derived, large; regenerate with research/scratch_arm/DumpAll2.java)
+research/scratch_*/
+
+# ---- host test / tool binaries (rebuild with make / cc)
+dmr/test/ambe_params
+dmr/test/csbk_wave
+dmr/test/dmr_tx_test
+dmr/test/ysf_tx_test
+dmr/test/ysf_mmdvm_check
+dmr/test/stub/
+dmr/test/mmdvm_check
+dmr/test/ysf_test
+dmr/test/nxdn_tx_test
+dmr/test/nxdn_mmdvm_check
+dmr/test/nxdn_file
+dmr/test/pocsag_file
+dmr/test/m17_ref_check
+dmr/test/m17_tx_test
+dmr/test/c2_ref
+dmr/test/c2s_test
+dmr/test/c2s_test_dsp
+dmr/test/c2host.stamp
+dmr/test/c2host/
+dmr/test/c2dsp/
+# ---- DSP build intermediates (header dependency files, partial-link object dirs)
+dmr/dsp/*.d
+dmr/dsp/*.map
+dmr/dsp/c2/
+dmr/dsp/xc/
+tools/ambe49_dec
+tools/dstar_dec
+tools/xcode_test
+
+# ---- hotspot modem firmware backups and third-party working clones
+#      (debug modem patch kept as research/mmdvm_hs_dbg_183a03f.patch)
+backups/
+work/

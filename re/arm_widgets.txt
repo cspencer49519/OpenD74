@@ -1,0 +1,149 @@
+
+########## c0038264 -> FUN_c0038264
+
+int FUN_c0038264(byte *param_1)
+
+{
+  int iVar1;
+  undefined2 local_40;
+  undefined2 local_3e;
+  undefined4 local_3c;
+  undefined2 local_36;
+  byte local_34;
+  byte local_33;
+  ushort local_32;
+  byte local_30;
+  byte local_2e;
+  byte local_2d;
+  undefined2 local_2a;
+  undefined2 local_28;
+  byte local_26;
+  byte local_25;
+  byte local_24;
+  byte local_23;
+  byte local_22;
+  undefined4 local_20;
+  undefined4 local_1c;
+  
+  iVar1 = 1;
+  if (param_1 == (byte *)0x0) {
+    iVar1 = 0;
+  }
+  else if (*param_1 < 0xe) {
+    if ((param_1[3] >> 3 & 1) < 2) {
+      if ((param_1[3] & 7) < 4) {
+        if (param_1[8] < 2) {
+          if (param_1[0xb] < 3) {
+            if (param_1[0xc] < 3) {
+              if (param_1[0xd] < 0x23) {
+                if (2 < param_1[0xe]) {
+                  iVar1 = 0;
+                }
+              }
+              else {
+                iVar1 = 0;
+              }
+            }
+            else {
+              iVar1 = 0;
+            }
+          }
+          else {
+            iVar1 = 0;
+          }
+        }
+        else {
+          iVar1 = 0;
+        }
+      }
+      else {
+        iVar1 = 0;
+      }
+    }
+    else {
+      iVar1 = 0;
+    }
+  }
+  else {
+    iVar1 = 0;
+  }
+  if (iVar1 == 0) {
+    FUN_c001adac(0,DAT_c00385b4);
+  }
+  else {
+    FUN_c001ad44(&local_40,0,0x28);
+    local_40 = FUN_c001d6a2();
+    local_3e = 6;
+    local_36 = 0x1c;
+    local_3c = DAT_c00385b8;
+    local_34 = *param_1;
+    local_33 = param_1[1];
+    local_32 = (ushort)param_1[2];
+    local_30 = (param_1[3] >> 3 & 1) << 4 | param_1[3] & 7 | local_30 & 0xe8;
+    local_2a = *(undefined2 *)(param_1 + 4);
+    local_28 = *(undefined2 *)(param_1 + 6);
+    local_26 = param_1[8];
+    local_2e = param_1[9];
+    local_2d = param_1[9];
+    local_24 = param_1[0xc];
+    local_25 = param_1[0xb];
+    local_23 = param_1[0xd];
+    local_22 = param_1[0xe];
+    local_20 = *(undefined4 *)(param_1 + 0x10);
+    local_1c = *(undefined4 *)(param_1 + 0x14);
+    FUN_c003965a(&local_40,0x28);
+  }
+  return iVar1;
+}
+
+
+
+########## c00304ec -> FUN_c00304ec
+
+void FUN_c00304ec(undefined1 *param_1,undefined1 param_2,undefined4 param_3)
+
+{
+  int iVar1;
+  
+  *param_1 = param_2;
+  param_1[1] = 0;
+  param_1[2] = 0;
+  param_1[3] = param_1[3] & 0xf8;
+  iVar1 = FUN_c000fd58();
+  if (iVar1 == 1) {
+    param_1[3] = param_1[3] & 0xf7;
+  }
+  else {
+    param_1[3] = param_1[3] | 8;
+  }
+  param_1[3] = param_1[3] | 0x10;
+  *(undefined2 *)(param_1 + 4) = 0;
+  *(undefined2 *)(param_1 + 6) = 0;
+  param_1[8] = 0;
+  param_1[9] = 0;
+  param_1[10] = 0;
+  param_1[0xb] = 0;
+  param_1[0xc] = 0;
+  *(undefined4 *)(param_1 + 0x10) = param_3;
+  return;
+}
+
+
+
+########## c0034600 -> FUN_c0034600
+
+void FUN_c0034600(void)
+
+{
+  int unaff_r4;
+  char in_NG;
+  char in_OV;
+  
+  if (in_NG == in_OV) {
+    *(undefined1 *)(unaff_r4 + 10) = 0;
+    *(undefined1 *)(unaff_r4 + 0xb) = 2;
+  }
+  return;
+}
+
+

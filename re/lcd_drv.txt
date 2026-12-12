@@ -1,0 +1,163 @@
+
+########## c00b27fe -> FUN_c00b27fe
+
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+void FUN_c00b27fe(undefined2 param_1)
+
+{
+  uint uVar1;
+  
+  FUN_c00b2d74();
+  FUN_c00b2e32();
+  for (uVar1 = 0; uVar1 < DAT_c00b2b54; uVar1 = uVar1 + 1) {
+    _DAT_65000000 = param_1;
+  }
+  return;
+}
+
+
+
+########## c00b2b76 -> FUN_c00b2b76
+
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+void FUN_c00b2b76(int *param_1)
+
+{
+  ushort uVar1;
+  int iVar2;
+  ushort uVar3;
+  ushort *puVar4;
+  ushort uVar5;
+  
+  if ((char)param_1[3] == '\0') {
+    uVar1 = 0;
+  }
+  else {
+    uVar1 = (ushort)DAT_c00b2d6c;
+  }
+  iVar2 = (uint)*(ushort *)(param_1 + 1) * (*(ushort *)((int)param_1 + 6) - 1);
+  for (uVar3 = 0; uVar3 < *(ushort *)((int)param_1 + 0x16); uVar3 = uVar3 + 1) {
+    puVar4 = (ushort *)(*param_1 + iVar2 * 2);
+    for (uVar5 = 0; uVar5 < *(ushort *)(param_1 + 5); uVar5 = uVar5 + 1) {
+      _DAT_65000000 = uVar1 ^ *puVar4;
+      puVar4 = puVar4 + 1;
+    }
+    iVar2 = iVar2 - (uint)*(ushort *)(param_1 + 1);
+  }
+  return;
+}
+
+
+
+########## c00b2bd4 -> FUN_c00b2bd4
+
+/* WARNING: Removing unreachable block (ram,0xc00b2c6e) */
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+void FUN_c00b2bd4(int *param_1)
+
+{
+  uint uVar1;
+  ushort uVar2;
+  byte *pbVar3;
+  byte *pbVar4;
+  ushort local_28;
+  
+  uVar1 = (uint)*(ushort *)((int)param_1 + 0x12);
+  if (*(char *)((int)param_1 + 0x16) == '\x01') {
+    uVar1 = (*(ushort *)((int)param_1 + 0xe) - 1) - uVar1;
+  }
+  pbVar3 = (byte *)(*param_1 +
+                   (uVar1 & 0xffff) * (uint)*(ushort *)(param_1 + 3) +
+                   (uint)*(ushort *)(param_1 + 4));
+  for (local_28 = 0; local_28 < *(ushort *)((int)param_1 + 0x1e); local_28 = local_28 + 1) {
+    pbVar4 = pbVar3;
+    for (uVar2 = 0; uVar2 < *(ushort *)(param_1 + 7); uVar2 = uVar2 + 1) {
+      _DAT_65000000 = *(ushort *)(param_1[2] + (uint)*pbVar4 * 2);
+      if ((char)param_1[5] != '\0') {
+        _DAT_65000000 = (ushort)DAT_c00b2d6c ^ _DAT_65000000;
+      }
+      pbVar4 = pbVar4 + 1;
+    }
+    uVar1 = (uint)*(ushort *)(param_1 + 3);
+    if (*(char *)((int)param_1 + 0x16) == '\x01') {
+      uVar1 = -uVar1;
+    }
+    pbVar3 = pbVar3 + uVar1;
+  }
+  return;
+}
+
+
+
+########## c00b2ca4 -> FUN_c00b2ca4
+
+/* WARNING: Removing unreachable block (ram,0xc00b2d3a) */
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+void FUN_c00b2ca4(int param_1)
+
+{
+  uint uVar1;
+  int iVar2;
+  ushort uVar3;
+  ushort *puVar4;
+  ushort *puVar5;
+  ushort local_28;
+  
+  uVar1 = (uint)*(ushort *)(param_1 + 0x12);
+  if (*(char *)(param_1 + 0x16) == '\x01') {
+    uVar1 = (*(ushort *)(param_1 + 0xe) - 1) - uVar1;
+  }
+  puVar4 = (ushort *)
+           (*(int *)(param_1 + 4) +
+           ((uVar1 & 0xffff) * (uint)*(ushort *)(param_1 + 0xc) + (uint)*(ushort *)(param_1 + 0x10))
+           * 2);
+  for (local_28 = 0; local_28 < *(ushort *)(param_1 + 0x1e); local_28 = local_28 + 1) {
+    puVar5 = puVar4;
+    for (uVar3 = 0; uVar3 < *(ushort *)(param_1 + 0x1c); uVar3 = uVar3 + 1) {
+      _DAT_65000000 = *puVar5;
+      if (*(char *)(param_1 + 0x14) != '\0') {
+        _DAT_65000000 = (ushort)DAT_c00b2d6c ^ _DAT_65000000;
+      }
+      puVar5 = puVar5 + 1;
+    }
+    iVar2 = (uint)*(ushort *)(param_1 + 0xc) * 2;
+    if (*(char *)(param_1 + 0x16) == '\x01') {
+      iVar2 = (uint)*(ushort *)(param_1 + 0xc) * -2;
+    }
+    puVar4 = (ushort *)((int)puVar4 + iVar2);
+  }
+  return;
+}
+
+
+
+########## c00b2e32 -> FUN_c00b2e32
+
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+void FUN_c00b2e32(void)
+
+{
+  _DAT_64000000 = 0x22;
+  return;
+}
+
+
+
+########## c00b2e3c -> FUN_c00b2e3c
+
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+void FUN_c00b2e3c(undefined2 param_1,undefined2 param_2)
+
+{
+  _DAT_64000000 = param_1;
+  _DAT_65000000 = param_2;
+  return;
+}
+
+

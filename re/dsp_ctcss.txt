@@ -1,0 +1,33 @@
+functions now: 804
+
+########## 11813104 -> NO FUNCTION
+
+########## 11813204 -> NO FUNCTION
+
+########## 11817f64 -> FUN_11817f60 @ 11817f60
+
+/* WARNING: Control flow encountered bad instruction data */
+/* WARNING: Removing unreachable block (ram,0x11817f60) */
+
+void FUN_11817f60(void)
+
+{
+  undefined1 *in_A17;
+  int in_B1;
+  undefined8 in_B13_B12;
+  
+  if (in_B1 != 0) {
+    *in_A17 = (char)in_B13_B12;
+    in_A17[1] = (char)((ulonglong)in_B13_B12 >> 8);
+    in_A17[2] = (char)((ulonglong)in_B13_B12 >> 0x10);
+    in_A17[3] = (char)((ulonglong)in_B13_B12 >> 0x18);
+    in_A17[4] = (char)((ulonglong)in_B13_B12 >> 0x20);
+    in_A17[5] = (char)((ulonglong)in_B13_B12 >> 0x28);
+    in_A17[6] = (char)((ulonglong)in_B13_B12 >> 0x30);
+    in_A17[7] = (char)((ulonglong)in_B13_B12 >> 0x38);
+  }
+                    /* WARNING: Bad instruction - Truncating control flow here */
+  halt_baddata();
+}
+
+

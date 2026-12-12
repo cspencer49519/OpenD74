@@ -1,0 +1,303 @@
+diff --git a/Config.h b/Config.h
+index 61a5ff6..2409fcd 100644
+--- a/Config.h
++++ b/Config.h
+@@ -1,5 +1,5 @@
+ /*
+- *   Copyright (C) 2017,2018,2019,2020 by Andy Uribe CA6JAU
++ *   Copyright (C) 2017,2018,2019,2020 by Andy Uribe CA6JAU, Florian Wolters DF2ET
+  *
+  *   This program is free software; you can redistribute it and/or modify
+  *   it under the terms of the GNU General Public License as published by
+@@ -23,11 +23,11 @@
+ // 1) ZUMspot RPi or ZUMspot USB:
+ // #define ZUMSPOT_ADF7021
+ // 2) Libre Kit board or any homebrew hotspot with modified RF7021SE and Blue Pill STM32F103:
+-#define LIBRE_KIT_ADF7021
++// #define LIBRE_KIT_ADF7021
+ // 3) MMDVM_HS_Hat revisions 1.1, 1.2 and 1.4 (DB9MAT & DF2ET)
+ // #define MMDVM_HS_HAT_REV12
+ // 4) MMDVM_HS_Dual_Hat revisions 1.0 (DB9MAT & DF2ET & DO7EN)
+-// #define MMDVM_HS_DUAL_HAT_REV10
++#define MMDVM_HS_DUAL_HAT_REV10
+ // 5) Nano hotSPOT (BI7JTA)
+ // #define NANO_HOTSPOT
+ // 6) NanoDV NPi or USB revisions 1.0 (BG4TGO & BG5HHP)
+@@ -36,14 +36,12 @@
+ // #define D2RG_MMDVM_HS
+ // 8) BridgeCom SkyBridge HotSpot
+ // #define SKYBRIDGE_HS
+-// 9) LoneStar USB Stick ADF7071
+-// #define LONESTAR_USB
+ 
+ // Enable ADF7021 support:
+ #define ENABLE_ADF7021
+ 
+ // Enable full duplex support with dual ADF7021 (valid for homebrew hotspots only):
+-// #define DUPLEX
++#define DUPLEX
+ 
+ // TCXO of the ADF7021
+ // For 14.7456 MHz:
+@@ -62,8 +60,8 @@
+ // #define AD7021_GAIN_HIGH
+ 
+ // Host communication selection:
+-// #define STM32_USART1_HOST
+-#define STM32_USB_HOST
++#define STM32_USART1_HOST
++// #define STM32_USB_HOST
+ // #define STM32_I2C_HOST
+ 
+ // I2C host address:
+@@ -73,7 +71,7 @@
+ #define ENABLE_SCAN_MODE
+ 
+ // Send RSSI value:
+-// #define SEND_RSSI_DATA
++#define SEND_RSSI_DATA
+ 
+ // Enable Nextion LCD serial port repeater on USART2 (ZUMspot Libre Kit and ZUMspot RPi):
+ #define SERIAL_REPEATER
+@@ -101,13 +99,13 @@
+ // #define USE_ALTERNATE_M17_LEDS
+ 
+ // Use the D-Star and DMR LEDs for POCSAG
+-// #define USE_ALTERNATE_POCSAG_LEDS
++#define USE_ALTERNATE_POCSAG_LEDS
+ 
+ // Enable for RPi 3B+, USB mode
+-#define LONG_USB_RESET
++// #define LONG_USB_RESET
+ 
+ // Enable modem debug messages
+-#define ENABLE_DEBUG
++// #define ENABLE_DEBUG
+ 
+ // Disable frequency bands check
+ // #define DISABLE_FREQ_CHECK
+@@ -116,6 +114,9 @@
+ // #define DISABLE_FREQ_BAN
+ 
+ // Enable UDID feature
+-// #define ENABLE_UDID
++#define ENABLE_UDID
++
++// thd74 DMR TX diagnostics
++#define ENABLE_DEBUG
+ 
+ #endif
+diff --git a/DMRIdleRX.cpp b/DMRIdleRX.cpp
+index d20fd96..ad473dd 100644
+--- a/DMRIdleRX.cpp
++++ b/DMRIdleRX.cpp
+@@ -53,6 +53,9 @@ void CDMRIdleRX::reset()
+   m_endPtr    = NOENDPTR;
+ }
+ 
++// thd74 diagnostics: sync bit errors of the last MS data sync found
++static uint8_t s_syncErrs = 0U;
++
+ void CDMRIdleRX::databit(bool bit)
+ {
+   WRITE_BIT1(m_buffer, m_dataPtr, bit);
+@@ -61,7 +64,9 @@ void CDMRIdleRX::databit(bool bit)
+   if (bit)
+     m_patternBuffer |= 0x01U;
+ 
+-  if (countBits64((m_patternBuffer & DMR_SYNC_BITS_MASK) ^ DMR_MS_DATA_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS) {
++  uint8_t errs = countBits64((m_patternBuffer & DMR_SYNC_BITS_MASK) ^ DMR_MS_DATA_SYNC_BITS);
++  if (errs <= MAX_SYNC_BYTES_ERRS) {
++    s_syncErrs = errs;
+     m_endPtr = m_dataPtr + DMR_SLOT_TYPE_LENGTH_BITS / 2U + DMR_INFO_LENGTH_BITS / 2U;
+     if (m_endPtr >= DMR_IDLE_LENGTH_BITS)
+       m_endPtr -= DMR_IDLE_LENGTH_BITS;
+@@ -81,6 +86,9 @@ void CDMRIdleRX::databit(bool bit)
+     CDMRSlotType slotType;
+     slotType.decode(frame + 1U, colorCode, dataType);
+ 
++    // thd74 diagnostics: sync errors, slot type and the raw 33-byte burst (6 bytes per message)
++    DEBUG4("IdleRX errs/dt/cnt", s_syncErrs, dataType, (int16_t)g_dbgBits);
++
+     if (colorCode == m_colorCode && dataType == DT_CSBK) {
+       frame[0U] = CONTROL_IDLE | CONTROL_DATA | DT_CSBK;
+       serial.writeDMRData(false, frame, DMR_FRAME_LENGTH_BYTES + 1U);
+diff --git a/DMRRX.cpp b/DMRRX.cpp
+index c2b2906..63adbb1 100644
+--- a/DMRRX.cpp
++++ b/DMRRX.cpp
+@@ -33,6 +33,7 @@ void CDMRRX::databit(bool bit, const uint8_t control)
+ {
+   if (control != m_control_old) {
+     m_control_old = control;
++    if (g_dbgFirst) { g_dbgFirst = 0U; DEBUG3("RX first ctl/cnt", control, (int16_t)g_dbgBits); }
+     if (control)
+       m_slotRX.start(true);
+     else
+diff --git a/DMRSlotRX.cpp b/DMRSlotRX.cpp
+index 82aa673..46154f9 100644
+--- a/DMRSlotRX.cpp
++++ b/DMRSlotRX.cpp
+@@ -68,14 +68,34 @@ m_delay(0U)
+ {
+ }
+ 
++// thd74 diagnostics: slot toggles and frame-end handling, rate limited (counter reset by reset())
++static uint16_t s_dbgN = 0U, s_tog = 0U;
++#define THD_DBG_MAX 60000U
++
++// thd74 diagnostics: dump a received voice LC header (33 bytes, 6 per message), first few per mode start
++static uint16_t s_hdrN = 0U;
++static void thdDumpFrame(uint8_t slot, const uint8_t* f)
++{
++  if ((s_hdrN++ % 3U) != 0U) return;     // every 3rd header (serial bandwidth)
++  for (uint8_t i = 0U; i < 33U; i += 6U) {
++    uint8_t b[6U];
++    for (uint8_t j = 0U; j < 6U; j++)
++      b[j] = (i + j < 33U) ? f[i + j] : 0U;
++    DEBUG5(slot == 1U ? "HDR1 F" : "HDR2 F", i, (int16_t)((b[0] << 8) | b[1]), (int16_t)((b[2] << 8) | b[3]), (int16_t)((b[4] << 8) | b[5]));
++  }
++}
++
+ void CDMRSlotRX::start(bool slot)
+ {
++  if ((s_tog++ & 31U) == 0U) DEBUG3("SlotRX start slot/ptr", slot ? 2U : 1U, m_dataPtr);
+   m_slot = slot;
+   m_delayPtr = 0U;
+ }
+ 
+ void CDMRSlotRX::reset()
+ {
++  s_dbgN = 0U;
++  s_hdrN = 0U;
+   m_dataPtr   = 0U;
+   m_delayPtr  = 0U;
+   m_patternBuffer = 0U;
+@@ -147,6 +167,12 @@ bool CDMRSlotRX::databit(bool bit)
+     }
+   }
+ 
++  // thd74 diagnostics: a frame end that falls into the other slot is never processed
++  if (s_dbgN < THD_DBG_MAX) {
++    if (m_slot && m_dataPtr == m_endPtr1 && m_control1 != CONTROL_NONE) { s_dbgN++; DEBUG3("Slot1 end MISSED (in slot 2) ctl/ptr", m_control1, m_dataPtr); }
++    if (!m_slot && m_dataPtr == m_endPtr2 && m_control2 != CONTROL_NONE) { s_dbgN++; DEBUG3("Slot2 end MISSED (in slot 1) ctl/ptr", m_control2, m_dataPtr); }
++  }
++
+   if(m_slot)
+     procSlot2();
+   else
+@@ -198,6 +224,7 @@ void CDMRSlotRX::procSlot1()
+             break;
+           case DT_VOICE_LC_HEADER:
+             DEBUG2("DMRSlot1RX: voice header found pos", m_syncPtr1);
++            thdDumpFrame(1U, frame1 + 1U);
+             writeRSSIData1();
+             m_state1 = DMRRXS_VOICE;
+             break;
+@@ -300,6 +327,7 @@ void CDMRSlotRX::procSlot2()
+             break;
+           case DT_VOICE_LC_HEADER:
+             DEBUG2("DMRSlot2RX: voice header found pos", m_syncPtr2);
++            thdDumpFrame(2U, frame2 + 1U);
+             writeRSSIData2();
+             m_state2 = DMRRXS_VOICE;
+             break;
+@@ -394,7 +422,7 @@ void CDMRSlotRX::correlateSync()
+       m_endPtr1 = endPtr;
+       m_control1 = control;
+     }
+-    DEBUG5("SYNC corr MS Data found slot/pos/start/end:", m_slot ? 2U : 1U, m_dataPtr, startPtr, endPtr);
++    DEBUG5("SYNC MS Data slot/pos/cnt/end:", m_slot ? 2U : 1U, m_dataPtr, (int16_t)g_dbgBits, endPtr);
+   } else if (countBits64((m_patternBuffer & DMR_SYNC_BITS_MASK) ^ DMR_MS_VOICE_SYNC_BITS) <= MAX_SYNC_BYTES_ERRS) {
+     control  = CONTROL_VOICE;
+     syncPtr  = m_dataPtr;
+@@ -418,7 +446,7 @@ void CDMRSlotRX::correlateSync()
+       m_endPtr1 = endPtr;
+       m_control1 = control;
+     }
+-    DEBUG5("SYNC corr MS Voice found slot/pos/start/end: ", m_slot ? 2U : 1U, m_dataPtr, startPtr, endPtr);
++    DEBUG5("SYNC MS Voice slot/pos/cnt/end:", m_slot ? 2U : 1U, m_dataPtr, (int16_t)g_dbgBits, endPtr);
+   }
+ }
+ 
+diff --git a/DMRTX.cpp b/DMRTX.cpp
+index e99d1a0..6d2e0ef 100644
+--- a/DMRTX.cpp
++++ b/DMRTX.cpp
+@@ -208,6 +208,7 @@ uint8_t CDMRTX::writeAbort(const uint8_t* data, uint8_t length)
+ void CDMRTX::setStart(bool start)
+ {
+   m_state = start ? DMRTXSTATE_SLOT1 : DMRTXSTATE_IDLE;
++  if (start) { DEBUG2("TX start cnt", (int16_t)g_dbgBits); g_dbgFirst = 1U; }
+ 
+   m_frameCount = 0U;
+ 
+diff --git a/Debug.h b/Debug.h
+index 445e11a..86d6d0d 100644
+--- a/Debug.h
++++ b/Debug.h
+@@ -24,6 +24,8 @@
+ 
+ #if defined(ENABLE_DEBUG)
+ 
++extern uint16_t g_dbgBits;   // thd74: RX bit counter (bit-time clock)
++extern uint8_t  g_dbgFirst;
+ #define  DEBUG1(a)          serial.writeDebug((a))
+ #define  DEBUG2(a,b)        serial.writeDebug((a),(b))
+ #define  DEBUG2I(a,b)       serial.writeDebugI((a),(b))
+diff --git a/IO.cpp b/IO.cpp
+index 6a22d6d..162375b 100644
+--- a/IO.cpp
++++ b/IO.cpp
+@@ -22,6 +22,9 @@
+ #include "Globals.h"
+ #include "IO.h"
+ 
++uint16_t g_dbgBits = 0U;   // thd74 diagnostics
++uint8_t  g_dbgFirst = 0U;
++
+ uint32_t    m_frequency_rx;
+ uint32_t    m_frequency_tx;
+ uint32_t    m_pocsag_freq_tx;
+@@ -198,6 +201,7 @@ void CIO::process()
+ 
+   if (m_rxBuffer.getData() >= 1U) {
+     m_rxBuffer.get(bit, control);
++    g_dbgBits++;
+ 
+     switch (m_modemState_prev) {
+       case STATE_DSTAR:
+diff --git a/SerialSTM.cpp b/SerialSTM.cpp
+index 9bd4af2..61c20d3 100644
+--- a/SerialSTM.cpp
++++ b/SerialSTM.cpp
+@@ -103,12 +103,8 @@ uint16_t RXSerialfifolevel1()
+ // warning: this call is blocking
+ void TXSerialFlush1()
+ {
+-  // wait until the TX FIFO has drained
+-  while (TXSerialfifolevel1() > 0U)
+-    ;
+-
+-  // wait until the TC flag shows the shift register is empty
+-  while (USART_GetFlagStatus(USART1, USART_FLAG_TC) == RESET)
++  // wait until the TXE shows the shift register is empty
++  while (USART_GetITStatus(USART1, USART_FLAG_TXE))
+     ;
+ }
+ 
+@@ -298,12 +294,8 @@ uint16_t RXSerialfifolevel2()
+ // warning: this call is blocking
+ void TXSerialFlush2()
+ {
+-  // wait until the TX FIFO has drained
+-  while (TXSerialfifolevel2() > 0U)
+-    ;
+-
+-  // wait until the TC flag shows the shift register is empty
+-  while (USART_GetFlagStatus(USART2, USART_FLAG_TC) == RESET)
++  // wait until the TXE shows the shift register is empty
++  while (USART_GetITStatus(USART2, USART_FLAG_TXE))
+     ;
+ }
+ 

@@ -1,0 +1,63 @@
+
+########## c00a6ca6 -> FUN_c00a6ca6
+
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+longlong FUN_c00a6ca6(uint *param_1,undefined4 param_2,undefined4 param_3,uint param_4)
+
+{
+  uint *puVar1;
+  uint uVar2;
+  uint uVar3;
+  uint uVar4;
+  
+  FUN_c001ad44(param_1,0,0x14);
+  puVar1 = _DAT_c00a6ed4;
+  uVar2 = *_DAT_c00a6ed4 & 0xf | *param_1 & 0xfffffff0;
+  *param_1 = uVar2;
+  uVar2 = (*puVar1 >> 8 & 0xff) << 8 | DAT_c00a6dfc & uVar2;
+  *param_1 = uVar2;
+  uVar2 = DAT_c00a6e74 & uVar2;
+  uVar3 = (*puVar1 >> 0x10 & 0xff) << 0x10;
+  *param_1 = uVar3 | uVar2;
+  uVar4 = *puVar1;
+  *param_1 = uVar4 & 0xff000000 | uVar3 | uVar2 & 0xffffff;
+  if (uVar4 >> 0x18 != 0) {
+    FUN_c00105de(param_1 + 1,_DAT_c00a6ed8,*puVar1 >> 0x18);
+  }
+  *puVar1 = *puVar1 & 0xffffff7f;
+  *(char *)(DAT_c00a6de8 + 1) = *(char *)(DAT_c00a6de8 + 1) + '\x01';
+  return (ulonglong)param_4 << 0x20;
+}
+
+
+
+########## c00a6d2c -> FUN_c00a6d2c
+
+/* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
+
+undefined8 FUN_c00a6d2c(void)
+
+{
+  uint *puVar1;
+  undefined4 uStack_10;
+  undefined4 uStack_c;
+  
+  FUN_c00a6dda();
+  puVar1 = _DAT_c00a6ed4;
+  if ((*_DAT_c00a6ed4 >> 7 & 1) != 0) {
+    if ((uint)*(byte *)(DAT_c00a6de8 + 3) != (*_DAT_c00a6ed4 >> 0x10 & 0xff)) {
+      *(char *)(DAT_c00a6de8 + 3) = (char)(*_DAT_c00a6ed4 >> 0x10);
+      FUN_c00a6e00(&uStack_10,*(undefined4 *)((*puVar1 & 0xf) * 4 + -0x3ff59110),0x10);
+      FUN_c00105de(uStack_10,puVar1,0x10);
+      func_0xc00a6e3c(uStack_10,0xf);
+      return CONCAT44(uStack_c,uStack_10);
+    }
+  }
+  if ((*_DAT_c00a6ed4 >> 7 & 1) != 0) {
+    *_DAT_c00a6ed4 = *_DAT_c00a6ed4 & 0xffffff7f;
+  }
+  return CONCAT44(uStack_c,uStack_10);
+}
+
+

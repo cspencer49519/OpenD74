@@ -1,0 +1,33 @@
+
+########## literal pool @ c00e8160 value=11800000
+
+########## literal pool @ c00a6ee0 value=01c14174
+  ref from c00a6dce in FUN_c00a6dce
+
+---- FUN_c00a6dce @ c00a6dce ----
+
+void FUN_c00a6dce(void)
+
+{
+  *DAT_c00a6ee0 = *DAT_c00a6ee0 | 8;
+  return;
+}
+
+
+
+########## literal pool @ c0027adc value=60e00000
+  ref from c0027a7a in FUN_c0027a70
+
+---- FUN_c0027a70 @ c0027a70 ----
+
+/* WARNING: Removing unreachable block (ram,0xc0027a7e) */
+
+undefined8 FUN_c0027a70(void)
+
+{
+  undefined4 unaff_r7;
+  
+  return CONCAT44(unaff_r7,DAT_c0027adc);
+}
+
+
