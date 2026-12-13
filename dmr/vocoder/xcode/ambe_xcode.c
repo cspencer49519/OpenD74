@@ -91,7 +91,8 @@ static struct {
     unsigned char in9[9];
     char src_d[49];
     float gain;
-    int stage, errs;
+    int stage, errs, model_only;
+    xc_model_t model;
     unsigned n_voice, n_other, n_errs;
 } X;
 
@@ -105,6 +106,8 @@ void xc_init(void)
 }
 
 void xc_set_gain(float g) { X.gain = g; }
+void xc_set_model_only(int on) { X.model_only = on; }
+const xc_model_t *xc_model(void) { return &X.model; }
 void xc_stats(unsigned *voice, unsigned *other, unsigned *fec) { *voice = X.n_voice; *other = X.n_other; *fec = X.n_errs; }
 int xc_busy(void) { return X.stage != 0; }
 int xc_stage(void) { return X.stage; }
@@ -139,6 +142,14 @@ int xc_step(char ambe_d[49])
         int kind = mbe_decodeAmbe2400Parms(X.src_d, &X.src_cur, &X.src_prev);
         X.src_prev = X.src_cur;
         if (kind != 0 || X.src_cur.L < 1) { X.n_other++; X.stage = 0; return XC_SILENCE; }
+        if (X.model_only) {
+            int l, L = X.src_cur.L > 56 ? 56 : X.src_cur.L;
+            X.model.w0 = X.src_cur.w0; X.model.L = L;
+            X.model.Vl[0] = 0; X.model.Ml[0] = 0.0f;
+            for (l = 1; l <= L; l++) { X.model.Vl[l] = X.src_cur.Vl[l]; X.model.Ml[l] = X.src_cur.Ml[l]; }
+            X.n_voice++; X.stage = 0;
+            return XC_MODEL;
+        }
         X.stage = 3;
         return XC_BUSY;
     }

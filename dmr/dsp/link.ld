@@ -4,12 +4,14 @@
  *  HIFREE  0xC20B8000-0xC20BFFFF : DDR above the image window, never written by stock code (2026-12-13: the whole
  *          0xC20A0000-0xC20C7FFF still held its power-up content after hours of use, no stock pointers into
  *          0xC20A0000-0xC20BFFFF in the ARM or DSP image) -> the two stacks only (no load, no zeroing needed).
- *          0xC20A0000-0xC20B7FFF is left untouched as a canary (compare with a dump to re-check). 
+ *  HIBSS   0xC20B0000-0xC20B7FFF : same window -> the Codec2 arena (c2_alloc.c zeroes what it hands out).
+ *          0xC20A0000-0xC20AFFFF is left untouched as a canary (compare with a dump to re-check). 
  * Cross-region calls use -mlong-calls. */
 MEMORY
 {
   L2FREE  (rwx) : ORIGIN = 0x11834000, LENGTH = 0xC000
   DDRFREE (rwx) : ORIGIN = 0xC2026000, LENGTH = 0x79FE0
+  HIBSS   (rw)  : ORIGIN = 0xC20B0000, LENGTH = 0x8000
   HIFREE  (rw)  : ORIGIN = 0xC20B8000, LENGTH = 0x8000
 }
 ENTRY(dmr_hook)
@@ -35,6 +37,7 @@ SECTIONS
   .ddrdata   : { *(.data .data.* .neardata .neardata.* .fardata .fardata.*) } > DDRFREE
   .ddrbss (NOLOAD) : { *(.ddrbss) *(.bss .bss.* .far .far.* COMMON) } > DDRFREE
   __ddr_end = .;
+  .hibss (NOLOAD) : { *(.hibss) } > HIBSS
   .histack (NOLOAD) : { *(.histack) } > HIFREE
   dmr_stack_top = dmr_stack + 0x4000;
   dmr_txstack_top = dmr_txstack + 0x4000;

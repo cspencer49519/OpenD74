@@ -15,7 +15,7 @@ TXCALLP ?=
 CFLAGS := -O3 -I../codec2 -ffast-math -mlong-calls -march=c674x -mlittle-endian -msdata=none \
           -ffreestanding -fno-common -Wall -Wno-unused-variable -Wno-unused-but-set-variable $(EXTRA)
 # -msdata=none is mandatory: B14 is the stock firmware's data-page pointer.
-OBJS   := entry.o hook.o dmr_rx.o dmr_tx.o ysf_rx.o ysf_tx.o golay24.o nxdn_rx.o nxdn_tx.o k5.o pocsag_rx.o m17.o m17_rx.o m17_tx.o voc.o mbelib.o ambe3600x2450.o ecc.o mini_libc.o p25_rx.o imbe.o
+OBJS   := entry.o hook.o dmr_rx.o dmr_tx.o ysf_rx.o ysf_tx.o golay24.o nxdn_rx.o nxdn_tx.o k5.o pocsag_rx.o m17.o m17_rx.o m17_tx.o voc.o mbelib.o ambe3600x2450.o ecc.o mini_libc.o p25_rx.o imbe.o p25_tx.o imbe_enc.o
 
 # D-STAR -> AMBE+2 transcoder (GPL-2.0-or-later, mbelib-neo subset in ../vocoder/neo): XCODE=0 leaves it out.
 XCODE  ?= 1
@@ -25,7 +25,7 @@ XC_SRC := ../vocoder/xcode/ambe_xcode.c ../vocoder/xcode/ambe_xcode_floor.c ../v
           $(addprefix $(NEO)/src/,ambe_common.c ambe3600x2400.c ambe3600x2450.c dstar_frame.c ecc.c ecc_const.c mbelib.c)
 XC_CFLAGS := $(filter-out -Wall,$(CFLAGS)) -w -DXC_SHARED_AMBE_TABLES -ffunction-sections -fdata-sections -D__thread= -DXC_REFINE_VISITS=$(XC_VISITS) \
           -I../vocoder/xcode/xc_sys -I$(NEO)/include -I$(NEO)/internal -I../vocoder
-XC_KEEP := xc_init xc_set_gain xc_stats xc_busy xc_stage xc_start xc_step
+XC_KEEP := xc_init xc_set_model_only xc_model xc_set_gain xc_stats xc_busy xc_stage xc_start xc_step
 # Codec2 3200 (vendored subset ../codec2, LGPL-2.1) + staged decoder c2s (M17 voice): M17=0 leaves it out
 M17    ?= 1
 C2_SRC := $(addprefix ../codec2/,codec2.c quantise.c lsp.c interp.c phase.c sine.c nlp.c postfilter.c lpc.c kiss_fft.c \
@@ -62,7 +62,7 @@ all: dmr_hook.elf
 %.o: %.c
 	$(T)-gcc $(CFLAGS) -MMD -MP -ffunction-sections -c $< -o $@
 # TX encoders for YSF / NXDN run once per frame (100 / 80 ms): size over speed (the DDR window is full)
-ysf_tx.o nxdn_tx.o: CFLAGS += -Os
+ysf_tx.o nxdn_tx.o p25_tx.o imbe_enc.o: CFLAGS += -Os
 entry.o: entry.S
 	$(T)-as -mlittle-endian -march=c674x $< -o $@
 

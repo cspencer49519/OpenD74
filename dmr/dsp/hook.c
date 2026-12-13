@@ -40,6 +40,8 @@
 #include "../vocoder/voc.h"
 #include "../dmr_tx.h"
 #include "../ysf_tx.h"
+#include "../p25_tx.h"
+#include "../vocoder/imbe_enc.h"
 #include "../nxdn_rx.h"
 #include "../nxdn_tx.h"
 #include "../pocsag_rx.h"
@@ -1485,32 +1487,50 @@ static nxdn_tx_t ntx DDRBSS;
 #define TX_HOLD_MAX_M17 2400u             /* blocks (1.2 s): after PTT release the queued speech drains first */
 static int m17_drain;                     /* PTT released: no new mic audio; stop once the encoder queue is empty */
 static m17_tx_t mtx DDRBSS;
+
+/* P25 TX (UR "P25nnn"): preamble, HDU, LDU1/LDU2, TDUs; the voice is the stock D-STAR encoder's model
+   re-quantized as IMBE (vocoder/imbe_enc.c), group call from the DMR ID, NAC 0x293 (MMDVMHost default) */
+#ifndef TX_P25_NPRE
+#define TX_P25_NPRE 240                   /* preamble symbols (50 ms, as MMDVM's default TX delay) */
+#endif
+#ifndef TX_P25_NTERM
+#define TX_P25_NTERM 2
+#endif
+#ifndef TX_P25_DEV
+#define TX_P25_DEV (1800.0f / 1944.0f)    /* C4FM outer symbol +-1800 Hz vs DMR +-1944 Hz */
+#endif
+#ifndef TX_P25_GAIN
+#define TX_P25_GAIN 1.0f                  /* D-STAR model -> IMBE magnitudes (host, mic captures: level -0.2 dB) */
+#endif
+static p25_tx_t ptx DDRBSS;
 static const float *tx_in;                /* dmr_txmod_dv_c's 16 kHz input (candidate mic source) */
 static uint32_t m17e_cyc_max[6];          /* encoder stage cost: dft, nlp, refine, voicing, lsps, pack */
 static uint32_t mic_pk[3];                /* peak |x| x 32768 per candidate source: tx in, 0x11827370, 0x11827390 */
 
-static int tx_kind = 1;                   /* this key-up: 1 DMR, 2 YSF, 3 NXDN, 4 M17 */
+static int tx_kind = 1;                   /* this key-up: 1 DMR, 2 YSF, 3 NXDN, 4 M17, 5 P25 */
 COLD static void tx_stop_cur(void)
 {
     if (tx_kind == 2) ysf_tx_stop(&ytx); else if (tx_kind == 3) nxdn_tx_stop(&ntx);
+    else if (tx_kind == 5) p25_tx_stop(&ptx);
     else if (tx_kind == 4) m17_drain = 1;     /* queued speech first (m17_tx_voice stops when it runs dry) */
     else dmr_tx_stop(&dtx);
 }
 COLD static int tx_cur_idle(void)
 {
     return tx_kind == 2 ? ytx.phase == YSF_TX_IDLE : tx_kind == 3 ? ntx.phase == NXDN_TX_IDLE
-         : tx_kind == 4 ? mtx.phase == M17_TX_IDLE : dtx.phase == DMR_TX_IDLE;
+         : tx_kind == 4 ? mtx.phase == M17_TX_IDLE : tx_kind == 5 ? ptx.phase == P25_TX_IDLE : dtx.phase == DMR_TX_IDLE;
 }
 COLD static int tx_cur_done(void)
 {
     return tx_kind == 2 ? ytx.phase == YSF_TX_DONE : tx_kind == 3 ? ntx.phase == NXDN_TX_DONE
-         : tx_kind == 4 ? mtx.phase == M17_TX_DONE : dtx.phase == DMR_TX_DONE;
+         : tx_kind == 4 ? mtx.phase == M17_TX_DONE : tx_kind == 5 ? ptx.phase == P25_TX_DONE : dtx.phase == DMR_TX_DONE;
 }
 COLD static int tx_cur_finished(void)          /* last frame / burst fully sent */
 {
     if (tx_kind == 2) return ytx.phase == YSF_TX_DONE && !ytx.live;
     if (tx_kind == 3) return ntx.phase == NXDN_TX_DONE && !ntx.live;
     if (tx_kind == 4) return mtx.phase == M17_TX_DONE && !mtx.live;
+    if (tx_kind == 5) return ptx.phase == P25_TX_DONE && !ptx.live;
     return dtx.phase == DMR_TX_DONE && !dtx.unit_live;
 }
 
@@ -1720,14 +1740,19 @@ static const char tx_sil[49]  = {1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,1,1,0,1,0,1,0,0,1
    which the DMR voice bursts drain 3 frames at a time. */
 #include "../vocoder/ambe_xcode.h"
 #define XQ_N 8
-static char xq[XQ_N][49] DDRBSS;
+#define XQ_BITS 88                                   /* AMBE+2: 49 bits; P25: IMBE 88 bits */
+static char xq[XQ_N][XQ_BITS] DDRBSS;
+static imbe_enc_t ienc DDRBSS;                       /* P25: IMBE quantizer state (prediction history) */
+static int ienc_st;                                  /* P25: IMBE stage pending (1 quantize, 2 history), 0 = none */
+static char ienc_d[88];
 static int xq_head, xq_count, xq_cap = 4, xc_last_r = -1;
 COLD static void xq_push(const char *d)
 {
     int i, w;
     if (xq_count >= xq_cap) { xq_head = (xq_head + 1) % XQ_N; xq_count--; xq_drop++; }   /* drop the oldest */
     w = (xq_head + xq_count) % XQ_N;
-    for (i = 0; i < 49; i++) xq[w][i] = d ? d[i] : tx_sil[i];
+    if (tx_kind == 5) for (i = 0; i < 88; i++) xq[w][i] = d ? d[i] : imbe_null[i];
+    else for (i = 0; i < 49; i++) xq[w][i] = d ? d[i] : tx_sil[i];
     xq_count++; xq_frames++;
 }
 COLD static void tx_voice(void *ctx, char d[49])
@@ -1737,6 +1762,15 @@ COLD static void tx_voice(void *ctx, char d[49])
     xq_cap = XQ_N;                                   /* voice is flowing: let the FIFO absorb the 3-frame bursts */
     if (!xq_count) { xq_under++; for (i = 0; i < 49; i++) d[i] = tx_sil[i]; return; }
     for (i = 0; i < 49; i++) d[i] = xq[xq_head][i];
+    xq_head = (xq_head + 1) % XQ_N; xq_count--;
+}
+COLD static void p25_tx_voice(void *ctx, char d[88])
+{
+    int i;
+    (void)ctx;
+    xq_cap = XQ_N;
+    if (!xq_count) { xq_under++; for (i = 0; i < 88; i++) d[i] = imbe_null[i]; return; }
+    for (i = 0; i < 88; i++) d[i] = xq[xq_head][i];
     xq_head = (xq_head + 1) % XQ_N; xq_count--;
 }
 /* once per DV TX block, after the stock generator ran */
@@ -1760,6 +1794,14 @@ COLD static void xc_block(void)
         }
     }
     xc_last_r = r;
+    if (ienc_st) {                                   /* P25: IMBE stages, one per block (stage 1 ran with the model) */
+        uint32_t t0 = read_tsc(), dt;
+        if (ienc_st == 1) { imbe_enc_quant(&ienc, ienc_d); ienc_st = 2; }
+        else { imbe_enc_update(&ienc, ienc_d); ienc_st = 0; xq_push(ienc_d); }
+        dt = read_tsc() - t0;
+        if (dt > xc_cyc_max[4 + (ienc_st == 0)]) xc_cyc_max[4 + (ienc_st == 0)] = dt;
+        return;
+    }
     if (xc_busy()) {
         char d[49];
         uint32_t t0 = read_tsc(), dt;
@@ -1781,6 +1823,11 @@ COLD static void xc_block(void)
 #endif
         }
         else if (k == XC_SILENCE) xq_push(0);
+        else if (k == XC_MODEL) {                    /* P25: re-quantize the D-STAR model as IMBE */
+            const xc_model_t *m = xc_model();
+            imbe_enc_begin(&ienc, m->w0, m->L, m->Vl, m->Ml, TX_P25_GAIN);
+            ienc_st = 1;
+        }
     }
 }
 /* one-time table builds of mbelib-neo (DCT caches) happen on the first frame: do it 2 s after boot,
@@ -2138,7 +2185,18 @@ COLD static void tx_common(int16_t *out, int dv)
                 } else if ((txcfg.mode & 0xFF) == 4) {             /* UR "M17...": M17, Codec2 from the mic */
                     tx_kind = 4;
                     if (!m17_tx_setup()) tx_on = 0;                /* no MY callsign / encoder: stay D-STAR */
-                } else if ((txcfg.mode & 0xFF) != 1) tx_on = 0;    /* UR is not a DMR/YSF/NXDN/M17 target: stock D-STAR */
+#ifdef DMR_XCODE
+                } else if ((txcfg.mode & 0xFF) == 5) {             /* UR "P25nnn": P25 group call, src = DMR ID */
+                    int k;
+                    tx_kind = 5;
+                    for (k = 0; k < (int)sizeof ptx; k++) ((char *)&ptx)[k] = 0;
+                    ptx.src = txcfg.src & 0xFFFFFF; ptx.dst = txcfg.dst & 0xFFFF;
+                    ptx.nac = P25_TX_NAC_DEFAULT;                  /* the mode word's bits 8.. carry DMR fields */
+                    ptx.n_pre = TX_P25_NPRE; ptx.n_term = TX_P25_NTERM;
+                    ptx.voice = p25_tx_voice;
+                    if (!ptx.src) tx_on = 0;                       /* no DMR ID set: stay D-STAR */
+#endif
+                } else if ((txcfg.mode & 0xFF) != 1) tx_on = 0;    /* UR is not a DMR/YSF/NXDN/M17/P25 target: stock D-STAR */
                 else {
                     dst = txcfg.dst; flco = (txcfg.mode >> 8) & 0xFF;
                     tx_slot = ((txcfg.mode >> 16) & 0xFF) == 1 ? 1 : 2;
@@ -2166,6 +2224,7 @@ COLD static void tx_common(int16_t *out, int dv)
             tx_vf = 0;
 #ifdef DMR_XCODE
             xc_init(); xq_head = 0; xq_count = 0; xq_cap = 4; xc_last_r = -1;
+            xc_set_model_only(tx_kind == 5); imbe_enc_init(&ienc); ienc_st = 0;
             xq_under = 0; xq_drop = 0; xq_frames = 0; xc_skip = 0;
             { int k; for (k = 0; k < 10; k++) xc_cyc_max[k] = xc_cyc_sum[k] = xc_cyc_n[k] = 0; }
 #endif
@@ -2216,6 +2275,7 @@ COLD static void tx_common(int16_t *out, int dv)
             if (tx_kind == 2) ysf_tx_start(&ytx);
             else if (tx_kind == 3) nxdn_tx_start(&ntx);
             else if (tx_kind == 4) m17_tx_start(&mtx);
+            else if (tx_kind == 5) p25_tx_start(&ptx);
             else { tx_align(); dmr_tx_start(&dtx); }
         }
 #if WALK
@@ -2229,6 +2289,7 @@ COLD static void tx_common(int16_t *out, int dv)
         ytx.amp = dtx.amp * TX_YSF_DEV;
         ntx.amp = dtx.amp * TX_NXDN_DEV;
         mtx.amp = dtx.amp * TX_M17_DEV;
+        ptx.amp = dtx.amp * TX_P25_DEV;
 #ifdef DMR_XCODE
         xc_block();
 #endif
@@ -2302,6 +2363,7 @@ COLD static void tx_common(int16_t *out, int dv)
     if (dv && tx_kind == 2) ysf_tx_render(&ytx, out, 24);
     else if (dv && tx_kind == 3) nxdn_tx_render(&ntx, out, 24);
     else if (dv && tx_kind == 4) m17_tx_render(&mtx, out, 24);
+    else if (dv && tx_kind == 5) p25_tx_render(&ptx, out, 24);
     else dmr_tx_render(&dtx, out, 24);
     if (tx_rel) tx_after = ((dtx.n_units - tx_rel_units) & 0xFF) | (((dtx.n_bursts - tx_rel_bursts) & 0xFF) << 8)
                          | ((tx_rel_back ? tx_rel_back - tx_rel : 0xFFFFu) << 16);
@@ -2335,8 +2397,10 @@ COLD static void tx_common(int16_t *out, int dv)
         if (v < 0) v = -v;
         if ((uint32_t)v > tx_dmr_peak) tx_dmr_peak = (uint32_t)v;
     }
-    tx_bursts = tx_kind == 2 ? ytx.n_frames : tx_kind == 3 ? ntx.n_frames : tx_kind == 4 ? mtx.n_frames : dtx.n_bursts;
-    tx_amp_used = (uint32_t)(tx_kind == 2 ? ytx.amp : tx_kind == 3 ? ntx.amp : tx_kind == 4 ? mtx.amp : dtx.amp);
+    tx_bursts = tx_kind == 2 ? ytx.n_frames : tx_kind == 3 ? ntx.n_frames : tx_kind == 4 ? mtx.n_frames
+              : tx_kind == 5 ? ptx.n_frames : dtx.n_bursts;
+    tx_amp_used = (uint32_t)(tx_kind == 2 ? ytx.amp : tx_kind == 3 ? ntx.amp : tx_kind == 4 ? mtx.amp
+                           : tx_kind == 5 ? ptx.amp : dtx.amp);
     dump_capture(out);
 }
 

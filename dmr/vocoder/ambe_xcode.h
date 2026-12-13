@@ -8,7 +8,15 @@
 #define XC_DEFAULT_GAIN 0.5f     /* magnitude scale D-STAR model -> AMBE+2 encoder input: level match on host 2026-11-25 */
 #endif
 
-enum { XC_IDLE = -1, XC_BUSY = 0, XC_VOICE = 1, XC_SILENCE = 2 };
+enum { XC_IDLE = -1, XC_BUSY = 0, XC_VOICE = 1, XC_SILENCE = 2, XC_MODEL = 3 };
+
+/* the decoded D-STAR model (model-only mode: P25 re-quantizes it as IMBE outside the transcoder) */
+typedef struct {
+    float w0;                       /* radians per sample at 8 kHz */
+    int   L;                        /* harmonics 1..L */
+    int   Vl[57];
+    float Ml[57];
+} xc_model_t;
 
 void xc_init(void);
 void xc_set_gain(float g);
@@ -22,4 +30,8 @@ void xc_start(const unsigned char ring9[9]);
 int  xc_step(char ambe_d[49]);
 /* all stages at once (host tests) */
 int  xc_frame(const unsigned char ring9[9], char ambe_d[49]);
+/* model-only mode (P25): xc_step() stops after the D-STAR decode and returns XC_MODEL (model in xc_model())
+   instead of running the AMBE+2 quantizer; non-voice frames still return XC_SILENCE */
+void xc_set_model_only(int on);
+const xc_model_t *xc_model(void);
 #endif

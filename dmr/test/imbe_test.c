@@ -7,7 +7,6 @@
 #include <math.h>
 #include "../vocoder/mbelib.h"
 #include "../vocoder/imbe.h"
-#include "../vocoder/imbe_tab.h"
 
 static int ref_ecc(char fr[8][23], char *d)
 {

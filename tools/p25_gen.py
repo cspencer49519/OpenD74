@@ -7,7 +7,9 @@
 Each call = preamble (+3/-3, 50 ms) + HDU + N LDUs (LDU1/LDU2 alternating, 9 IMBE frames each) + TDU.
 IMBE frames carry random 88-bit data vectors (mbelib imbe_d order): FEC-encoded (Golay(23,12) c0..c3,
 Hamming(15,11) c4..c6), PN-whitened, interleaved with MMDVMHost's IMBE_INTERLEAVE table. LDU1 Link Control:
-group call LCF 0x00 (TG, source), Hamming(10,6) hex words (RS parity words left zero). LDU2: ALGID (0x80 clear).
+group call LCF 0x00 (TG, source), RS(24,12,13) + Hamming(10,6) hex words. LDU2: ES (ALGID, 0x80 clear),
+RS(24,16,9). HDU: TG + ALGID, RS(36,20,17) + Golay(18,6,8). RS over GF(64) (x^6+x+1), generator roots a^1..a^n:
+checked against MMDVMHost's RS634717 encode matrices (all three identical).
 NID: BCH(63,16) by polynomial division (generator 0xCD930BDD3B2B). Status symbols every 36th symbol.
 Written from research/p25.md, independently of dmr/p25_rx.c (which uses DSD's form of the interleave and
 generator rows for the NID).
@@ -96,6 +98,58 @@ def imbe_frame(d):
     return sent
 
 
+GF_EXP = [0] * 63
+_x = 1
+for _i in range(63):
+    GF_EXP[_i] = _x
+    _x <<= 1
+    if _x & 64:
+        _x ^= 0x43
+GF_LOG = {GF_EXP[i]: i for i in range(63)}
+
+
+def gf_mul(a, b):
+    return 0 if a == 0 or b == 0 else GF_EXP[(GF_LOG[a] + GF_LOG[b]) % 63]
+
+
+def rs_encode(data, nroots):
+    """systematic RS over GF(64), roots a^1..a^nroots; data[0] = highest degree"""
+    g = [1]
+    for i in range(1, nroots + 1):
+        r = g + [0]
+        for j in range(len(g)):
+            r[j + 1] ^= gf_mul(g[j], GF_EXP[i])
+        g = r
+    rem = [0] * nroots
+    for d in data:
+        f = d ^ rem[0]
+        rem = rem[1:] + [0]
+        if f:
+            for j in range(nroots):
+                rem[j] ^= gf_mul(f, g[j + 1])
+    return list(data) + rem
+
+
+def golay24(data):                                       # Golay(23,12) 0xC75 + even parity, data in bits 23..12
+    c = data << 11
+    r = c
+    for i in range(22, 10, -1):
+        if r >> i & 1:
+            r ^= 0xC75 << (i - 11)
+    c |= r & 0x7FF
+    return c << 1 | parity(c)
+
+
+def hdu_body(tg, algid=0x80):
+    """HDU after the NID: 36 x Golay(18,6) of RS(36,20,17) over MI(9) MFID ALGID KID(2) TG(2), + null bits"""
+    b = [0] * 9 + [0, algid, 0, 0, tg >> 8, tg & 255]
+    w = rs_encode(bytes_to_hex(b, 20), 16)
+    out = []
+    for x in w:
+        out += bits_of(golay24(x) & 0x3FFFF, 18)
+    return out + [0] * 20
+
+
 def hex10(w):
     d = [(w >> (5 - i)) & 1 for i in range(6)]
     return d + [d[0] ^ d[1] ^ d[2] ^ d[5], d[0] ^ d[1] ^ d[3] ^ d[5], d[0] ^ d[2] ^ d[3] ^ d[4], d[1] ^ d[2] ^ d[3] ^ d[4]]
@@ -112,14 +166,14 @@ def bytes_to_hex(bs, nwords):
     return [(v >> (n - 6 * (i + 1))) & 63 for i in range(nwords)]
 
 
-def du_symbols(nac, duid, body):
-    """D bits (data incl. sync/NID, no status) -> dibit list with status symbols (duplex: 11)"""
+def du_symbols(nac, duid, body, status=3):
+    """D bits (data incl. sync/NID, no status) -> dibit list with status symbols (duplex hotspot: 11)"""
     D = bits_of(SYNC, 48) + nid_bits(nac, duid) + body
     nsym = LEN[duid]
     out, k = [], 0
     for s in range(nsym):
         if s % 36 == 35:
-            out.append(3)
+            out.append(status)
         else:
             b0 = D[k] if k < len(D) else 0
             b1 = D[k + 1] if k + 1 < len(D) else 0
@@ -127,12 +181,20 @@ def du_symbols(nac, duid, body):
     return out
 
 
-def ldu(nac, duid, vecs, lc_words):
+def ldu(nac, duid, vecs, lc_words, status=3):
     D = [0] * 1680                                       # D index 48.. -> body starts at D[112]
     for k, v in enumerate(vecs):
         D[IMBE_BASE[k]: IMBE_BASE[k] + 144] = imbe_frame(v)
     put_hexwords(D, lc_words)
-    return du_symbols(nac, duid, D[112:])
+    return du_symbols(nac, duid, D[112:], status)
+
+
+def lc_words(src, tg):
+    return rs_encode(bytes_to_hex([0x00, 0x00, 0x00, 0x00, tg >> 8, tg & 255, src >> 16, (src >> 8) & 255, src & 255], 12), 12)
+
+
+def es_words(algid=0x80):
+    return rs_encode(bytes_to_hex([0] * 9 + [algid, 0, 0], 16), 8)
 
 
 def rrc(alpha, sps, span):                               # as ysf_gen.py
@@ -168,19 +230,17 @@ def main():
     rng = np.random.default_rng(a.seed)
     lv = {1: 3, 0: 1, 2: -1, 3: -3}
     syms, truth, nldu = [], bytearray(), 0
-    lc = [0x00, 0x00, 0x00, 0x00, a.tg >> 8, a.tg & 255, a.src >> 16, (a.src >> 8) & 255, a.src & 255]
-    es = [0] * 9 + [a.algid, 0, 0]
     for c in range(a.calls):
         syms += [0] * int(a.lead * 4800)
         syms += [lv[1], lv[3]] * 120                     # preamble +3 -3 (50 ms)
-        du = du_symbols(a.nac, 0x0, [0] * 2000)          # HDU (body not decoded by the receiver)
+        du = du_symbols(a.nac, 0x0, hdu_body(a.tg, a.algid))
         dus = [du]
         for n in range(a.ldus):
             vecs = [list(rng.integers(0, 2, 88)) for _ in range(9)]
             for v in vecs:
                 truth += bytes(v)
             duid = 0x5 if n % 2 == 0 else 0xA
-            words = bytes_to_hex(lc, 12) + [0] * 12 if duid == 0x5 else bytes_to_hex(es, 16) + [0] * 8
+            words = lc_words(a.src, a.tg) if duid == 0x5 else es_words(a.algid)
             d = ldu(a.nac, duid, vecs, words)
             nldu += 1
             if a.drop_sync and nldu % a.drop_sync == 0:

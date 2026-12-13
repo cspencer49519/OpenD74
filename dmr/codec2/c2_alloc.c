@@ -11,7 +11,8 @@
 #endif
 
 #ifdef __TMS320C6X__
-#define C2_ARENA_SECT __attribute__((section(".ddrbss"), aligned(8)))
+/* DDR above the image window (link.ld HIBSS): not loaded or zeroed at boot, so codec2_malloc zeroes each block */
+#define C2_ARENA_SECT __attribute__((section(".hibss"), aligned(8)))
 #else
 #define C2_ARENA_SECT __attribute__((aligned(8)))
 #endif
@@ -27,6 +28,7 @@ void *codec2_malloc(size_t size)
     if (used + size > sizeof arena) { fails++; peak_req = used + size; return 0; }
     p = arena + used;
     used += size;
+    { size_t i; for (i = 0; i < size; i++) ((uint8_t *)p)[i] = 0; }   /* as the zero-filled arena this was */
     return p;
 }
 

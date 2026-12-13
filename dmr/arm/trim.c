@@ -88,7 +88,7 @@ int32_t tx_trim_hz(void)
 static int digital_keyup(void)
 {
     uint32_t kind = TXCFG[1] & 0xFFu, cls = BAND_CLASS(DISP_SEL & 1u);
-    return TXCFG[0] == TXCFG_MAGIC && kind >= 1 && kind <= 4 && (cls == 2 || cls == 3);
+    return TXCFG[0] == TXCFG_MAGIC && kind >= 1 && kind <= 5 && (cls == 2 || cls == 3);
 }
 
 /* backlight during digital TX: stock lights the display on key release and turns it off 10 s later (timer 0x8f),

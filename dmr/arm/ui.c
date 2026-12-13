@@ -101,7 +101,7 @@ static void post_text(int type, const char *s)
 /* ---- UR-field mode selector ---- */
 typedef struct { int kind, flco, slot; uint32_t dst, dst2; } urmode_t;   /* kind 0 D-STAR, 1 DMR, 2 YSF, 3 NXDN (slot = RAN),
                                                                          4 M17 (dst/dst2 = destination text, 5 chars),
-                                                                         5 P25 (dst = talkgroup; receive only so far) */
+                                                                         5 P25 (dst = talkgroup; TX: group call, src = DMR ID) */
 
 static void parse_ur(uint32_t band, urmode_t *m)
 {

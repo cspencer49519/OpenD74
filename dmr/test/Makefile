@@ -5,9 +5,9 @@
 CC     ?= /usr/bin/clang
 CFLAGS := -O2 -Wall -Wno-unused-variable -Wno-unused-but-set-variable
 V      := ../vocoder
-VOC    := $(V)/voc.c $(V)/mbelib.c $(V)/ambe3600x2450.c $(V)/ecc.c $(V)/mini_libc.c $(V)/imbe.c
+VOC    := $(V)/voc.c $(V)/mbelib.c $(V)/ambe3600x2450.c $(V)/ecc.c $(V)/mini_libc.c $(V)/imbe.c $(V)/imbe_enc.c
 MBE    := ../../ref/mbelib_src
-all: hook_sim voc_compare ambe_params dmr_tx_test ysf_tx_test
+all: hook_sim voc_compare ambe_params dmr_tx_test ysf_tx_test p25_test p25_tx_test imbe_test imbe_enc_test
 C2HOST_SRC = $(addprefix ../codec2/,codec2.c quantise.c lsp.c interp.c phase.c sine.c nlp.c postfilter.c lpc.c kiss_fft.c \
              kiss_fftr.c codec2_fft.c codebookd.c pack.c c2s.c)
 c2host.stamp: $(C2HOST_SRC)
@@ -16,8 +16,20 @@ c2host.stamp: $(C2HOST_SRC)
 	    -ffunction-sections -fdata-sections -c $$f -o c2host/$$(basename $$f .c).o || exit 1; done
 	touch $@
 hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
-          ../pocsag_rx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c $(VOC) c2host.stamp
+          ../pocsag_rx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -I../codec2 -o $@ $(filter %.c,$^) c2host/*.o -lm -Wl,-dead_strip
+# P25 receiver vs tools/p25_gen.py:  ./p25_test in48k.wav truth.bin [-i]
+p25_test: p25_test.c ../p25_rx.c ../dmr_rx.c $(VOC)
+	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
+# P25 transmitter: ./p25_tx_test out.wav truth.bin dibits.bin, then ./p25_test out.wav truth.bin and
+#   tools/p25_tx_check.py dibits.bin truth.bin
+p25_tx_test: p25_tx_test.c ../p25_tx.c $(VOC)
+	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
+# IMBE decoder port vs a literal transcription of mbelib's;  IMBE encoder (FEC, requantization, speech levels)
+imbe_test: imbe_test.c $(VOC)
+	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
+imbe_enc_test: imbe_enc_test.c $(VOC)
+	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 ambe_params: ambe_params.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 voc_compare: voc_compare.c $(VOC)
@@ -38,7 +50,8 @@ dmr_test: dmr_test.c ../dmr_rx.c
 ambe_file: ambe_file.c
 	$(CC) $(CFLAGS) -I$(MBE) -o $@ $^ $(MBE)/mbelib.c $(MBE)/ambe3600x2450.c $(MBE)/ambe3600x2400.c $(MBE)/ecc.c $(MBE)/imbe7200x4400.c $(MBE)/imbe7100x4400.c -lm
 clean:
-	rm -rf hook_sim voc_compare dmr_test ambe_file ambe_params dmr_tx_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check
+	rm -rf hook_sim voc_compare dmr_test ambe_file ambe_params dmr_tx_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
+	    p25_test p25_tx_test imbe_test imbe_enc_test
 .PHONY: all clean
 # YSF TX encoder/modulator round trip through dmr_rx + ysf_rx:  ./ysf_tx_test [frames.bin [baseband.wav]]
 ysf_tx_test: ysf_tx_test.c ../ysf_tx.c ../ysf_rx.c ../golay24.c ../dmr_rx.c
