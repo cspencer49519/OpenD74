@@ -89,3 +89,7 @@ tools/xcode_test
 #      (debug modem patch kept as research/mmdvm_hs_dbg_183a03f.patch)
 backups/
 work/
+
+# Kenwood TH-D75 updater and extracted images (never commit vendor firmware)
+/TH-D75_*.zip
+re/d75/
