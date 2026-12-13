@@ -61,6 +61,8 @@ all: dmr_hook.elf
 # with an old struct layout corrupted memory on the radio, 2026-12-11)
 %.o: %.c
 	$(T)-gcc $(CFLAGS) -MMD -MP -ffunction-sections -c $< -o $@
+# TX encoders for YSF / NXDN run once per frame (100 / 80 ms): size over speed (the DDR window is full)
+ysf_tx.o nxdn_tx.o: CFLAGS += -Os
 entry.o: entry.S
 	$(T)-as -mlittle-endian -march=c674x $< -o $@
 

@@ -166,7 +166,7 @@ static int nxdn_on = 1, pocsag_on = 1, m17_on = 1;
 static int mic_src = 1, mic_gain_code, m17_npre_ovr, m17_nlsf_ovr, m17_nlead_ovr;   /* + M17 preamble frames: bits
                                           16-20, LSF frames: bits 21-25, silent lead-in frames: bits 26-30 (0 = default,
                                           31 = none) */
-COLD static void dbgctl_read(void)
+COLD SMALL static void dbgctl_read(void)
 {
 #ifndef HOST
     volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
@@ -230,7 +230,7 @@ COLD static void fofs_wb(void)
 }
 static inline __attribute__((always_inline)) float fsqrt(float x);
 COLD static int32_t f2i(float v) { return (int32_t)(v < 0 ? v - 0.5f : v + 0.5f); }
-COLD static void fofs_publish(void)                 /* (Os: internal compiler error) */
+COLD static void fofs_publish(void)                 /* (Os and O2: internal compiler error) */
 {
     int b;
     for (b = 0; b < 2; b++) {
@@ -282,7 +282,7 @@ COLD static void fofs_publish(void)                 /* (Os: internal compiler er
     }
 }
 
-COLD static void rxmode_read(void)
+COLD SMALL static void rxmode_read(void)
 {
     uint8_t nm[2];
     int b;
@@ -371,7 +371,7 @@ COLD static int m17_call_update(void)
 }
 
 /* restart all receivers of a band (after idle skipping) */
-COLD static void band_restart(int b)
+COLD SMALL static void band_restart(int b)
 {
     dmr_rx_restart(rxs[b]); ysf_rx_restart(ysfs[b]); m17_rx_restart(m17s[b]); nxdn_rx_restart(nxs[b]);
     pocsag_rx_restart(pgs[b]); skipping[b] = 0; fofs_rst_t[b] = rxs[b]->t;
@@ -920,7 +920,7 @@ COLD static void on_page(void *ctx, const pocsag_msg_t *m)
     pg_pages++;
 }
 
-COLD static void init_all(void)
+COLD SMALL static void init_all(void)
 {
     int i;
     for (i = 0; i < STACK_WORDS - 256; i++) dmr_stack[i] = STACK_FILL;
@@ -962,6 +962,81 @@ COLD static void init_all(void)
     inited = 1;
 }
 
+/* ---------------- stock beeps on digital channels ----------------
+   The stock DSP mixes its beeps into the speaker AF before dmr_txpack; on a digital channel our voice override / mute
+   then erases them (key beeps, TOT, APRS, the walk's talk-permit). The ARM counts the DSP-control task's tone-on /
+   tone-off (walk.c beep_on / beep_off -> BEEP_SEQ); on a new tone-on we copy the stock tone list it just wrote
+   (0x80000480: {u16 ms, u16 Hz} pairs, 0 Hz = pause, ms 0xFFFF = end) and re-create the beep after the override,
+   in the blocks where our code erased the stock audio. Level follows the volume like decoded voice (spk_gain). */
+#define BEEP_SEQ_ADDR 0x80001FFCu
+#define BEEP_LIST     0x80000480u
+typedef struct { uint16_t hz, ms; } tone_seg_t;
+static tone_seg_t tone_buf[34] DDRBSS;
+static uint32_t beep_seq_seen DDRBSS, beep_polls DDRBSS;
+static const tone_seg_t *tone_seq;
+static int tone_i DDRBSS;
+static uint32_t tone_n DDRBSS, tone_k DDRBSS;
+static float tone_c DDRBSS, tone_s DDRBSS, tone_dc DDRBSS, tone_ds DDRBSS, spk_gain_hold DDRBSS;
+#define TONE_RAMP 96                              /* 2 ms edges: no clicks */
+#define TONE_AMP  6000.0f                         /* in decoded-voice units (int16 scale) */
+float m_sinf(float x);
+float m_cosf(float x);
+/* segment i of q: returns 0 at the end */
+COLD SMALL static int tone_load(const tone_seg_t *q, int i)
+{
+    float w;
+    if (!q[i].ms) return 0;
+    tone_i = i; tone_n = (uint32_t)q[i].ms * 48u; tone_k = 0;
+    w = 6.2831853f * (float)q[i].hz / 48000.0f;
+    tone_dc = m_cosf(w); tone_ds = m_sinf(w); tone_c = 1.0f; tone_s = 0.0f;
+    return 1;
+}
+COLD SMALL static void tone_start(const tone_seg_t *q) { tone_seq = 0; if (tone_load(q, 0)) tone_seq = q; }
+/* every 4th block, from dmr_txpack: a new stock beep? */
+COLD SMALL static void beep_poll(void)
+{
+#ifndef HOST
+    volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
+    const volatile uint32_t *seqp = (const volatile uint32_t *)BEEP_SEQ_ADDR;
+    uint32_t seq, on, off;
+    int w, i;
+    *l1dibar = BEEP_SEQ_ADDR; *l1diwc = 1;
+    for (w = 0; w < 10000 && *l1diwc; w++) ;
+    seq = *seqp;
+    on = (seq ^ beep_seq_seen) & 0xFFFFu; off = (seq ^ beep_seq_seen) >> 16;
+    beep_seq_seen = seq;
+    if (on) {                                     /* copy the tone list the ARM just wrote */
+        const volatile uint16_t *l = (const volatile uint16_t *)BEEP_LIST;
+        *l1dibar = BEEP_LIST; *l1diwc = 0x84 / 4;
+        for (w = 0; w < 10000 && *l1diwc; w++) ;
+        for (i = 0; i < 33 && l[2 * i] != 0xFFFFu && l[2 * i]; i++) { tone_buf[i].ms = l[2 * i]; tone_buf[i].hz = l[2 * i + 1]; }
+        tone_buf[i].ms = 0;
+        tone_start(tone_buf);
+    } else if (off) tone_seq = 0;                 /* stopped (finished, or cancelled by a key-up) */
+#endif
+}
+COLD SMALL static void tone_mix(void *frame_struct, int add)
+{
+    int32_t *ch = *(int32_t **)((char *)frame_struct + 24);
+    float g = spk_gain > 0.0f ? spk_gain : spk_gain_hold, amp;
+    int i;
+    if (g <= 0.0f) g = 1.0f;
+    amp = TONE_AMP * g * 256.0f * SPK_TRIM;
+    for (i = 0; i < 24 && tone_seq; i++) {
+        const tone_seg_t *q = tone_seq;
+        if (q[tone_i].hz && add) {
+            uint32_t e = tone_k < tone_n ? tone_k : tone_n;    /* distance to the nearer edge */
+            float r = e < TONE_RAMP ? (float)e * (1.0f / TONE_RAMP) : 1.0f, c, v;
+            v = (float)ch[i] + tone_s * amp * r;
+            ch[i] = (int32_t)(v > 2147483000.0f ? 2147483000.0f : v < -2147483000.0f ? -2147483000.0f : v);
+            c = tone_c * tone_dc - tone_s * tone_ds;
+            tone_s = tone_s * tone_dc + tone_c * tone_ds; tone_c = c;
+        }
+        tone_k++;
+        if (--tone_n == 0 && !tone_load(q, tone_i + 1)) tone_seq = 0;
+    }
+}
+
 /* ---------------- hot path (L2) ---------------- */
 
 COLD static void mute_update(void *frame_struct)
@@ -983,10 +1058,10 @@ COLD static void mute_update(void *frame_struct)
 /* Replaces the Swi body's call to the stock TX pack (0x11815120).
  * Frame struct +24 = speaker AF (int32 x24). +28 (modulator DAC) never touched. */
 typedef void (*txpack_t)(void *frame_struct, int pingpong);
-void dmr_txpack(void *frame_struct, int pingpong)
+/* decoded voice (or silence) in place of the stock AF, scaled to its level */
+COLD static void spk_override(void *frame_struct)
 {
-    uint32_t tp = read_tsc(), dtp;
-    if (spk_valid) {
+    {
         int32_t *ch = *(int32_t **)((char *)frame_struct + 24);
         float ea = 0, g;
         int i;
@@ -996,6 +1071,7 @@ void dmr_txpack(void *frame_struct, int pingpong)
         e_det += 0.005f * (e_det_blk - e_det);
         g = e_det > 1.0f ? fsqrt(e_af / e_det) : 0.0f;
         spk_gain = g;
+        if (g > 0.0f) spk_gain_hold = g;
         g *= 256.0f * SPK_TRIM;
         for (i = 0; i < 24; i++) {
             float v = (float)vocbuf[i] * g;
@@ -1004,10 +1080,21 @@ void dmr_txpack(void *frame_struct, int pingpong)
             ch[i] = (int32_t)v;
         }
         spk_valid = 0;
-    } else {
+    }
+}
+
+void dmr_txpack(void *frame_struct, int pingpong)
+{
+    uint32_t tp = read_tsc(), dtp;
+    int erased = spk_valid;
+    if (spk_valid) spk_override(frame_struct);
+    else {
         e_af = e_det = -1.0f;
         mute_update(frame_struct);
+        erased = spk_mute;
     }
+    if (!(++beep_polls & 3u)) beep_poll();
+    if (tone_seq) tone_mix(frame_struct, erased);        /* stock beeps our override / mute erased */
     dtp = read_tsc() - tp; pr_sum[3] += dtp; if (dtp > pr_max[3]) pr_max[3] = dtp;
 #ifndef HOST
     ((txpack_t)0x11815120)(frame_struct, pingpong);
@@ -1404,7 +1491,11 @@ static const int wk_tab[4] = { 40, 8, 40, 16 };
 #define WALK_KEY_MS  1500                 /* re-key not seen by then: give up */
 #define WALK_ADDR    0x80001FF0u          /* ARM status: magic, rel | dv_sub << 8 | ptt << 16 | sm1 << 24, ... */
 #define WALK_MAGIC   0x4B4C4157u
-enum { W_OFF, W_WAKE, W_DROP, W_LISTEN, W_KEY, W_REWAKE, W_FAIL, W_TALK };
+enum { W_OFF, W_WAKE, W_DROP, W_LISTEN, W_PERMIT, W_KEY, W_REWAKE, W_FAIL, W_TALK };
+#ifndef WALK_BEEP_MS
+#define WALK_BEEP_MS 200                  /* talk-permit beep (request -> amp on ~30 ms -> 50 ms tone) before the
+                                             re-key: TX on cancels it */
+#endif
 enum { WOP_POLL, WOP_DROP, WOP_KEY, WOP_PERMIT, WOP_FAIL, WOP_KICK, WOP_TALK };
 static int walk_st DDRBSS, walk_try DDRBSS, walk_b DDRBSS;
 static uint32_t walk_t0 DDRBSS, walk_req DDRBSS, walk_n[7] DDRBSS;
@@ -1541,11 +1632,14 @@ COLD __attribute__((optimize("Os", "no-jump-tables"))) static void walk_tick(voi
         int b;
         for (b = 0; b < 2; b++)
             if (dl_ok[b] && (int32_t)(dl_last_ms[b] - walk_t0) > 0) { walk_b = b; break; }
-        if (b < 2) { walk_st = W_KEY; walk_t0 = ms; walk_send(WOP_PERMIT); }
+        if (b < 2) { walk_st = W_PERMIT; walk_t0 = ms; walk_send(WOP_PERMIT); }   /* ARM: talk-permit beep */
         else if (ms - walk_t0 > WALK_LISTEN_MS) {
             walk_t0 = ms;
-            walk_st = walk_try < WALK_TRIES ? W_REWAKE : W_FAIL;
+            if (walk_try < WALK_TRIES) walk_st = W_REWAKE;
+            else walk_st = W_FAIL;                               /* ARM: deny beep */
         }
+    } else if (walk_st == W_PERMIT) {
+        if (ms - walk_t0 >= WALK_BEEP_MS) { walk_st = W_KEY; walk_t0 = ms; }
     } else if (walk_st == W_KEY || walk_st == W_REWAKE) {        /* tx_align takes it from here */
         if (ms - walk_t0 > WALK_KEY_MS) walk_st = W_OFF;
         else walk_send(WOP_KEY);

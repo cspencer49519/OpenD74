@@ -65,6 +65,9 @@ TRIM_PATCHES = --bl c00c561e=tx_freq:c00632c4 --bl c00c582c=tx_off:c00c5898 \
 	$(foreach a,c003e180 c003e354 c003e808 c003e86c c003ed50,--word $(a)=le_desc:c003ed5c) \
 	--half c003eb28=4b8c:a38c --half c003ecec=481b:a01b --word c003ed5c=le_desc:5f000700
 #  (two functions address the table with adr: they become ldr from the old table's first word, which now holds le_desc)
+# stock beeps on digital channels (walk.c): count tone-on / tone-off in the DSP-control task (handlers 151 / 152 of
+# table 0xC0119EE8) so the DSP can re-create beeps its speaker override would erase
+BEEP_PATCHES = --ptr c011a144=beep_on:c00c2d21 --ptr c011a148=beep_off:c00c2d33
 # version shown on the radio (version.c): version getter c006a72c -> ldr r3,[pc,#0]; bx r3; .word fw_version
 VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730=fw_version:24092500 \
 	--bytes c00000a0=56302e303162202020202020202020:56312e31312e303030202020202020 \
@@ -72,7 +75,7 @@ VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730
 # (header version field "V1.11.000" -> "V0.01b": bootloader "Current Version" + update-protocol compare;
 #  CAT FV and c00b6200 keep reading "V1.11.000" through stock_version)
 image: callerid.elf
-	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(LOGO_PATCH)
+	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(BEEP_PATCHES) $(LOGO_PATCH)
 
 clean:
 	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o logo.o callerid.elf debugcat.o debugcat.elf

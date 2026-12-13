@@ -132,7 +132,6 @@ from hotspot parrots. The one exception is marked.
   header, recalibrate. Build with `-DTX_SHIFT_SWEEP=36`, power-cycle the radio, make 8 key-ups, and see which
   ones the hotspot accepts. Each key-up *n* uses a shift of (*n*−1)×36 symbols. Then set `TX_SHIFT_SYMS` in
   `dmr/dsp/hook.c`. In Duplex mode the call is timed from the downlink, so this doesn't apply.
-- **No talk-permit beep yet.** Wait until the radio transmits again (TX indicator) before you talk.
 - **Duplex hotspots need a good link.** A duplex hotspot hears much worse while it transmits its own downlink.
   A path that is fine for D-STAR, and for the DMR wake-up, can still lose DMR, YSF and NXDN voice. This happened
   in testing: the hotspot was behind a metal wall about 25 ft away. Move closer, or improve the antenna
@@ -223,13 +222,15 @@ commercial DMR radio:
 2. It drops back to receive while you keep holding PTT, and listens for the hotspot's downlink.
 3. When the hotspot answers, it keys up again by itself and sends the call, timed to the downlink.
 
-Start talking once the radio is transmitting again, about 2 s after you press PTT; the TX indicator shows it.
-If nothing answers, it wakes the hotspot again, up to 6 tries, then gives up. A duplex hotspot (two antennas or two
+When the hotspot answers you hear a short **talk-permit beep** and the radio keys up again, about 2 s after you
+press PTT: start talking then.
+If nothing answers, it wakes the hotspot again, up to 6 tries, then gives up with a **deny beep**. A duplex hotspot (two antennas or two
 radio chips, like the MMDVM Dual Hat) or a repeater answers every time. A **simplex** hotspot never transmits
 while it receives, so the walk can't hear it: set 997 to **Simplex**. The D74 then sends one long blind wake-up
 and the call in a single transmission, as earlier versions did.
 
-There is no talk-permit beep yet. The display stays lit for the whole digital transmission.
+The beeps follow the radio's beep settings (Menu → Configuration → Audio: Beep, Beep Volume). The display stays
+lit for the whole digital transmission.
 
 For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 echo) rather than live talkgroups.
 
