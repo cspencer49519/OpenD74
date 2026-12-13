@@ -52,7 +52,7 @@ Also included:
   call picks the mode.
 - **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10` or `M17ECHO` as the UR call in DV mode.
-- **Menu items** for DMR ID, NXDN ID, Pager RIC and Digital TX Trim (Configuration → System 993–996); menu 991
+- **Menu items** for DMR ID, NXDN ID, Pager RIC, Digital TX Trim and DMR Hotspot (Configuration → System 993–997); menu 991
   shows the OpenD74
   version (V0.01b, also shown as "Current Version" in programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
@@ -125,16 +125,14 @@ from hotspot parrots. The one exception is marked.
   1. Key up to a parrot.
   2. Read the BER in the hotspot's log or dashboard.
   3. Step the trim until BER is lowest.
-- **DMR slot timing from cold is blind.** With a single key-up, the D74 can't listen for the hotspot's downlink
-  between the wake-up and the call, so it puts its bursts a fixed time after the wake-up. Use the double key-up
-  described under [Transmit](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call) instead: it times the call from
-  the downlink and worked every time in testing. That time was calibrated against an MMDVM_HS Dual Hat
-  (v1.6.5, MMDVMHost 20240210) on a Pi Zero W, at 108 symbols for TS2 and 234 for TS1.
-
-  A hotspot with different latency can need other values: if the hotspot logs "Downlink Activate" but no voice
+- **DMR slot timing in Simplex mode (997) is blind.** Without the walk, the D74 can't hear the hotspot between the
+  wake-up and the call, so it puts its bursts a fixed time after the wake-up. That time was calibrated against an
+  MMDVM_HS Dual Hat (v1.6.5, MMDVMHost 20240210) on a Pi Zero W, at 108 symbols for TS2 and 234 for TS1. A
+  hotspot with different latency can need other values: if the hotspot logs "Downlink Activate" but no voice
   header, recalibrate. Build with `-DTX_SHIFT_SWEEP=36`, power-cycle the radio, make 8 key-ups, and see which
   ones the hotspot accepts. Each key-up *n* uses a shift of (*n*−1)×36 symbols. Then set `TX_SHIFT_SYMS` in
-  `dmr/dsp/hook.c`.
+  `dmr/dsp/hook.c`. In Duplex mode the call is timed from the downlink, so this doesn't apply.
+- **No talk-permit beep yet.** Wait until the radio transmits again (TX indicator) before you talk.
 - **Duplex hotspots need a good link.** A duplex hotspot hears much worse while it transmits its own downlink.
   A path that is fine for D-STAR, and for the DMR wake-up, can still lose DMR, YSF and NXDN voice. This happened
   in testing: the hotspot was behind a metal wall about 25 ft away. Move closer, or improve the antenna
@@ -215,12 +213,23 @@ The UR line then shows the target, for example `DMR TG91 TS2` or a talkgroup nam
 under **Menu → Configuration → System**:
 - **993 DMR ID**;
 - **994 NXDN ID**;
-- **995 Pager RIC**: only pages to this RIC pop up; 0 shows all.
+- **995 Pager RIC**: only pages to this RIC pop up; 0 shows all;
+- **996 Digital TX Trim**: see [Known issues](#known-issues);
+- **997 DMR Hotspot**: **Duplex** (the default) or **Simplex**; see below.
 
-**Starting a DMR call on a duplex hotspot:** key up for about a second, release, then key up again within 1–2
-seconds and talk. The first key-up wakes the hotspot; during the pause the D74 hears its downlink and times the
-call from it, the way a DMR radio does. A single key-up from cold uses a calibrated fixed delay instead, which
-depends on the hotspot's latency and can miss (see [Known issues](#known-issues)).
+**Starting a DMR call: just press PTT and hold it.** With 997 = Duplex, the D74 "walks the repeater" like a
+commercial DMR radio:
+1. It sends a short wake-up.
+2. It drops back to receive while you keep holding PTT, and listens for the hotspot's downlink.
+3. When the hotspot answers, it keys up again by itself and sends the call, timed to the downlink.
+
+Start talking once the radio is transmitting again, about 2 s after you press PTT; the TX indicator shows it.
+If nothing answers, it wakes the hotspot again, up to 6 tries, then gives up. A duplex hotspot (two antennas or two
+radio chips, like the MMDVM Dual Hat) or a repeater answers every time. A **simplex** hotspot never transmits
+while it receives, so the walk can't hear it: set 997 to **Simplex**. The D74 then sends one long blind wake-up
+and the call in a single transmission, as earlier versions did.
+
+There is no talk-permit beep yet. The display stays lit for the whole digital transmission.
 
 For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 echo) rather than live talkgroups.
 

@@ -267,9 +267,14 @@ void ui_page(const volatile uint8_t *d);
 void ui_m17(const volatile uint8_t *d);
 #endif
 
+void walk_msg(const volatile uint8_t *d);       /* walk.c */
+void walk_publish(void);
+
 uint64_t dmr_dsp_handler(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
 {
     uint32_t h = DSP_MSG_HDR;
+    if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x60u) walk_msg(DSP_MSG_DATA);   /* walk the repeater */
+    else walk_publish();
 #if CALLERID_DEBUG
     if (DBG[0] != DBG_MAGIC) { DBG[0] = DBG_MAGIC; DBG[1] = 0; DBG[2] = 0; DBG[3] = 0; DBG[4] = 0; DBG[12] = 0; }
     DBG[1] = (DBG[1] & 0xFFFF0000u) | ((DBG[1] + 1u) & 0xFFFFu);

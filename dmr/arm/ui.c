@@ -172,6 +172,7 @@ uint32_t dmr_my_id(void);                       /* menu.c: Configuration > Syste
 uint32_t nxdn_my_id(void);                      /* menu.c: Configuration > System > NXDN ID, 0 = not set */
 
 static uint32_t txcfg_seq;
+uint32_t dmr_simplex(void);                                             /* trim.c */
 static void publish_txcfg(const urmode_t *m)
 {
     uint32_t mode = m->kind == 3 ? 3u | (uint32_t)m->flco << 8 | (uint32_t)m->slot << 24        /* NXDN: RAN */
@@ -186,6 +187,7 @@ static void publish_txcfg(const urmode_t *m)
     }
     uint32_t id = m->kind == 4 ? m->dst2 : m->kind == 3 ? nxdn_my_id() : dmr_my_id();   /* source ID (DMR 0: the DSP's
                                                     compiled-in default; NXDN 0: the key-up stays D-STAR); M17: text 5 */
+    if (dmr_simplex()) mode |= 1u << 31;        /* menu 997 DMR Hotspot = Simplex: no walk (unused mode bit) */
     if (TXCFG[0] == TXCFG_MAGIC && TXCFG[1] == mode && TXCFG[2] == m->dst && TXCFG[3] == id
         && TXCFG[5] == c[0] && TXCFG[6] == c[1] && TXCFG[7] == c[2]) return;
     TXCFG[1] = mode; TXCFG[2] = m->dst; TXCFG[3] = id;

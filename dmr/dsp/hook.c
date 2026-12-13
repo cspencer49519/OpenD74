@@ -56,6 +56,7 @@
 #ifdef HOST
 #define DDRBSS
 #define COLD
+#define SMALL
 static uint32_t read_tsc(void) { static uint32_t t; return t += 1000; }
 static void start_tsc(void) {}
 static int32_t *host_ch[2];
@@ -64,6 +65,7 @@ void dmr_test_channels(int32_t *a, int32_t *b) { host_ch[0] = a; host_ch[1] = b;
 #else
 #define DDRBSS __attribute__((section(".ddrbss")))
 #define COLD   __attribute__((section(".ddrtext"), noinline))
+#define SMALL  __attribute__((optimize("Os")))   /* rarely-run code: size over speed (DDR is full) */
 static uint32_t read_tsc(void) { uint32_t v; __asm__ volatile ("mvc .s2 TSCL, %0" : "=b"(v)); return v; }
 static void start_tsc(void) { uint32_t z = 0; __asm__ volatile ("mvc .s2 %0, TSCL" : : "b"(z)); }
 COLD void *memset(void *d, int c, unsigned n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)c; return d; }
@@ -202,6 +204,7 @@ static uint32_t n_dstar_run, n_dstar_skip, n_rxm_change;
 #define WANT_PG(b)   (rxm[b] == RXM_AUTO || rxm[b] == RXM_FM)
 #define WANT_FE(b)   (WANT_DMR(b) || WANT_YSF(b) || WANT_M17(b))   /* the shared 4800 sym/s front end */
 COLD static void band_restart(int b);
+COLD static void walk_tick(void);                /* walk the repeater (below) */
 #define FOFS_ADDR  0x80001FD0u
 #define FOFS_MAGIC 0x53464F46u
 /* Received DMR downlink's carrier offset, for the ARM's automatic digital TX trim (dmr/arm/trim.c).
@@ -225,9 +228,9 @@ COLD static void fofs_wb(void)
     for (w = 0; w < 10000 && *l1dwwc; w++) ;
 #endif
 }
-static float fsqrt(float x);
+static inline __attribute__((always_inline)) float fsqrt(float x);
 COLD static int32_t f2i(float v) { return (int32_t)(v < 0 ? v - 0.5f : v + 0.5f); }
-COLD static void fofs_publish(void)
+COLD static void fofs_publish(void)                 /* (Os: internal compiler error) */
 {
     int b;
     for (b = 0; b < 2; b++) {
@@ -425,7 +428,7 @@ static uint32_t pr_sum[4], pr_max[4];   /* 0 = rx A, 1 = rx B, 2 = voc_block, 3 
 #define NCP 5
 static uint32_t cp_blk[NCP], cp_sum[NCP], cp_max[NCP];
 
-static float fsqrt(float x)
+static inline __attribute__((always_inline)) float fsqrt(float x)
 {
     union { float f; uint32_t u; } v;
     float y;
@@ -472,6 +475,7 @@ COLD static void cp_account(void)
 {
     int j;
     for (j = 0; j < NCP; j++) { cp_sum[j] += cp_blk[j]; if (cp_blk[j] > cp_max[j]) cp_max[j] = cp_blk[j]; cp_blk[j] = 0; }
+    walk_tick();                                     /* every block (here: keeps the call out of the L2 hot path) */
 }
 
 COLD static uint32_t stack_used(void)
@@ -489,7 +493,7 @@ COLD static uint32_t ysf_stage16(int st)
     return m > 0xFFFF ? 0xFFFF : m;
 }
 
-COLD static void status_tick(uint32_t t0, int presA, int presB)
+COLD SMALL static void status_tick(uint32_t t0, int presA, int presB)
 {
     uint32_t k = blocks / STATUS_EVERY;
     if (k % 4 == 0) {
@@ -1234,7 +1238,8 @@ static int tx_slot = TX_SLOT;
    key-up stays stock D-STAR. No block (older ARM firmware) -> the compile-time TX_DST / TX_FLCO / TX_SLOT. */
 #define TXCFG_ADDR  0x80001F80u
 #define TXCFG_MAGIC 0x54524D44u           /* "DMRT" */
-typedef struct { uint32_t magic, mode, dst, src, seq; char call[12]; } txcfg_t;
+typedef struct { uint32_t magic, mode, dst, src, seq; char call[12]; } txcfg_t;   /* mode bit 31: menu 997
+                                             "DMR Hotspot" = Simplex (no walk) */
                                           /* mode: kind | flco << 8 | slot << 16 | cc << 24; kind 0 D-STAR, 1 DMR,
                                              2 YSF (dst = DG-ID); call = MY callsign (8, space padded) */
 static txcfg_t txcfg;
@@ -1374,6 +1379,36 @@ COLD static int tx_cur_finished(void)          /* last frame / burst fully sent 
 #ifdef TX_WAKE_SWEEP                      /* calibration: wake-up key-up n uses wk_tab[n % 4] CSBKs */
 static const int wk_tab[4] = { 40, 8, 40, 16 };
 #endif
+/* Walk the repeater (DMR, one PTT press), as commercial radios do: when no downlink was heard just before the
+   key-up, send a short wake-up (BS_Dwn_Act CSBKs), have the ARM drop the transmitter back to receive while PTT is
+   still held, listen for the hotspot's downlink, then have the ARM key again (talk-permit beep) and send the call
+   phased against that downlink. No answer: wake again, up to WALK_TRIES times, then the ARM gives the deny beep
+   and ends the transmission. ARM side: dmr/arm/walk.c (DSP->ARM cmd 0x60 {op}, ARM status at WALK_ADDR). */
+#ifndef WALK
+#ifdef HOST
+#define WALK 0
+#else
+#define WALK 1
+#endif
+#endif
+#ifndef WALK_WAKE
+#define WALK_WAKE 6                       /* wake-up CSBKs (60 ms each) per attempt */
+#endif
+#ifndef WALK_LISTEN_MS
+#define WALK_LISTEN_MS 1000               /* listen for the downlink after the drop; the Dual Hat answered within 40 ms */
+#endif
+#ifndef WALK_TRIES
+#define WALK_TRIES 6
+#endif
+#define WALK_REQ_MS  20                   /* requests to the ARM repeat at this interval until they take effect */
+#define WALK_KEY_MS  1500                 /* re-key not seen by then: give up */
+#define WALK_ADDR    0x80001FF0u          /* ARM status: magic, rel | dv_sub << 8 | ptt << 16 | sm1 << 24, ... */
+#define WALK_MAGIC   0x4B4C4157u
+enum { W_OFF, W_WAKE, W_DROP, W_LISTEN, W_KEY, W_REWAKE, W_FAIL, W_TALK };
+enum { WOP_POLL, WOP_DROP, WOP_KEY, WOP_PERMIT, WOP_FAIL, WOP_KICK, WOP_TALK };
+static int walk_st DDRBSS, walk_try DDRBSS, walk_b DDRBSS;
+static uint32_t walk_t0 DDRBSS, walk_req DDRBSS, walk_n[7] DDRBSS;
+
 /* pre_syms that put our first burst on slot TX_SLOT, given a downlink TS2 reference */
 COLD static void tx_phase(uint32_t ref, uint32_t now)
 {
@@ -1388,7 +1423,7 @@ COLD static void tx_phase(uint32_t ref, uint32_t now)
     dtx.n_wake = 0;
     tx_al_pre = (uint32_t)dtx.pre_syms;
 }
-COLD static void tx_align(void)
+COLD SMALL static void tx_align(void)
 {
     uint32_t now = read_tsc(), ms = now_ms();
     int b = (dl_ok[1] && (!dl_ok[0] || (int32_t)(dl_last_ms[1] - dl_last_ms[0]) > 0)) ? 1 : 0;
@@ -1415,11 +1450,28 @@ COLD static void tx_align(void)
         tx_al_mode = 2;
     }
     /* (0) otherwise: full wake-up (outlasts a multi-mode scan), shift_syms from the key-up settings */
+#if WALK
+    if (walk_st == W_KEY) {
+        /* our re-key after the downlink answered the walk: phase against it */
+        tx_phase(dl_ts2_tsc[walk_b], now);
+        tx_al_mode = 5; walk_st = W_TALK;                         /* the ARM watches the release (WOP_TALK) */
+    } else if (dtx.n_wake && !(txcfg.mode >> 31)) {
+        /* a wake-up is due: walk instead (short wake-up, then the ARM drops us to receive). Menu 997 "DMR Hotspot"
+           = Simplex: the blind wake-up below (a simplex hotspot never answers) */
+        if (walk_st != W_REWAKE) walk_try = 0;
+        walk_try++;
+        dtx.n_wake = 1000; dtx.shift_syms = 0; walk_st = W_WAKE;
+        tx_al_mode = 4;
+    } else if (walk_st != W_OFF) walk_st = W_OFF;
+#endif
 #ifdef TX_WAKE_SWEEP
     if (dtx.n_wake) { dtx.n_wake = wk_tab[wk_cal_n % 4u]; tx_al_n = wk_cal_n++; }
 #endif
     if (!tx_al_pre && dtx.n_wake) tx_al_pre = (uint32_t)dtx.shift_syms;
     tx_al_mode |= (tx_al_n & 0xF) << 4 | (uint32_t)(dtx.n_wake & 0xFF) << 8;   /* status word: mode | calib << 4 | wake << 8 | pre << 16 */
+#if WALK
+    if (walk_st == W_WAKE) { own_ok = 0; return; }   /* a wake-up only: no call phase to remember */
+#endif
     /* the first header starts pre + n_wake x 288 + shift symbols from now; back out the downlink TS2 reference
        that this burst position corresponds to, for a quick re-key (3) */
     {
@@ -1440,6 +1492,70 @@ int sim_release;
 #endif
 static int tx_on;
 typedef void (*fm_chain_t)(void *obj, int16_t *out, void *in, int flag);
+
+#if WALK
+static uint32_t walk_arm[4] DDRBSS;
+COLD SMALL static void walk_read(void)
+{
+    volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
+    const volatile uint32_t *m = (const volatile uint32_t *)WALK_ADDR;
+    int w;
+    *l1dibar = WALK_ADDR; *l1diwc = 4;
+    for (w = 0; w < 10000 && *l1diwc; w++) ;
+    for (w = 0; w < 4; w++) walk_arm[w] = m[w];
+}
+COLD SMALL static int walk_send(int op)
+{
+    uint8_t p[4];
+    p[0] = (uint8_t)op; p[1] = (uint8_t)walk_st; p[2] = (uint8_t)walk_try; p[3] = (uint8_t)walk_b;
+    if (!mb_send(0x60, p, 4)) return 0;
+    walk_n[op]++;
+    return 1;
+}
+/* the user has let go of PTT: the ARM's flag */
+COLD static int walk_released(void)
+{
+    return walk_arm[0] == WALK_MAGIC && (walk_arm[1] & 0xFFu);
+}
+/* every block (from cp_account); no jump tables: they would land in the (full) L2 rodata */
+COLD __attribute__((optimize("Os", "no-jump-tables"))) static void walk_tick(void)
+{
+    uint32_t ms;
+    if (walk_st == W_OFF || walk_st == W_WAKE) return;
+    ms = now_ms();
+    if (read_tsc() - tx_last_tsc < TX_GAP_CYC) {                 /* transmitting */
+        /* wake-up sent (flagged by tx_common): ask the ARM to drop to receive. Sent from here, not from the TX
+           callback (the mailbox is not used from there) */
+        if (walk_st == W_DROP && !tx_rel && ms - walk_req >= WALK_REQ_MS) { walk_req = ms; walk_send(WOP_DROP); }
+        if (walk_st == W_TALK && !tx_rel && ms - walk_req >= 50u) { walk_req = ms; walk_send(WOP_TALK); }
+        return;
+    }
+    if (walk_st == W_TALK) { walk_st = W_OFF; return; }          /* our call has ended */
+    if (ms - walk_req < WALK_REQ_MS) return;
+    walk_req = ms;
+    walk_read();
+    if (walk_released()) { walk_st = W_OFF; return; }
+    if (walk_st == W_DROP) {                                     /* transmitter is off: listen */
+        walk_st = W_LISTEN; walk_t0 = ms;
+    } else if (walk_st == W_LISTEN) {
+        int b;
+        for (b = 0; b < 2; b++)
+            if (dl_ok[b] && (int32_t)(dl_last_ms[b] - walk_t0) > 0) { walk_b = b; break; }
+        if (b < 2) { walk_st = W_KEY; walk_t0 = ms; walk_send(WOP_PERMIT); }
+        else if (ms - walk_t0 > WALK_LISTEN_MS) {
+            walk_t0 = ms;
+            walk_st = walk_try < WALK_TRIES ? W_REWAKE : W_FAIL;
+        }
+    } else if (walk_st == W_KEY || walk_st == W_REWAKE) {        /* tx_align takes it from here */
+        if (ms - walk_t0 > WALK_KEY_MS) walk_st = W_OFF;
+        else walk_send(WOP_KEY);
+    } else if (walk_st == W_FAIL) {
+        if (walk_send(WOP_FAIL)) walk_st = W_OFF;
+    }
+}
+#else
+COLD static void walk_tick(void) {}
+#endif
 
 static const char tx_buzz[49] = {0,1,1,1,0,0,0,0,1,1,0,1,0,0,0,0,0,0,1,1,0,1,1,1,1,0,1,1,1,0,1,0,0,1,0,0,1,1,1,1,1,1,0,0,0,1,1,0,1};
 static const char tx_sil[49]  = {1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,1,1,0,1,0,1,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,1,0,0,1,1,1,0,0,0,0,0,1};
@@ -1948,6 +2064,9 @@ COLD static void tx_common(int16_t *out, int dv)
             else if (tx_kind == 4) m17_tx_start(&mtx);
             else { tx_align(); dmr_tx_start(&dtx); }
         }
+#if WALK
+        if (tx_kind == 1 && walk_st == W_WAKE && dtx.phase == DMR_TX_WAKE && dtx.count > WALK_WAKE) { walk_st = W_DROP; walk_req = 0; }
+#endif
         if (tx_kind == 1 && own_ok) {                         /* keep the reference within reach of TSCL wraps; mark our TX end */
             while ((int32_t)(now - own_ts2_tsc) > (int32_t)(TSC_PER_60MS * 16u)) own_ts2_tsc += TSC_PER_60MS * 16u;
             own_end_ms = clk_ms;
@@ -2005,6 +2124,10 @@ COLD static void tx_common(int16_t *out, int dv)
             if (!tx_rel && *rel) {
                 tx_rel = tx_blocks; tx_rel_units = dtx.n_units; tx_rel_bursts = dtx.n_bursts;
                 tx_stop_cur();
+#if WALK
+                if (walk_st == W_WAKE) walk_st = W_OFF;                        /* the user let go during the wake-up */
+                else if (walk_st == W_DROP) tx_rel_back = tx_blocks;           /* our drop: no terminators, end now */
+#endif
             }
             if (tx_rel && !tx_rel_back) {
                 uint32_t hmax = tx_kind == 4 ? TX_HOLD_MAX_M17 : TX_HOLD_MAX;

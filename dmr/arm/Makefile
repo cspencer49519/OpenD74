@@ -14,7 +14,7 @@ PYV  ?= ../../.venv/bin/python
 LOGO_OBJ   = $(if $(strip $(LOGO)),logo.o)
 LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)
 
-callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c logo.c link.ld $(BASE_FW)
+callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c logo.c link.ld $(BASE_FW)
 	$(if $(strip $(LOGO)),$(PYV) ../../tools/boot_logo.py --full $(LOGO_BIN) $(LOGO))
 	$(if $(strip $(LOGO)),$(CC) $(CFLAGS) '-DLOGO_BIN="$(LOGO_BIN)"' -c logo.c -o logo.o)
 	$(CC) $(CFLAGS) -DUI_LINES -c callerid.c -o callerid.o
@@ -23,7 +23,8 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c logo.c link.ld $(
 	$(CC) $(CFLAGS) -c sdlook.c -o sdlook.o
 	$(CC) $(CFLAGS) -c version.c -o version.o
 	$(CC) $(CFLAGS) '-DMENU_SRC="$(BASE_FW)"' -c trim.c -o trim.o
-	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o $(LOGO_OBJ) -lgcc
+	$(CC) $(CFLAGS) -c walk.c -o walk.o
+	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o $(LOGO_OBJ) -lgcc
 
 # handler-table entry 92 (DSP-message handler) 0xc00c2cc9 -> dmr_dsp_handler
 # main-screen layout (ui.c, see re/ui_layout_notes.md):
@@ -43,7 +44,7 @@ UI_PATCHES = --word c013db98=strip_a:00000000 --word c013dbb8=strip_b:00000000 \
 #  descriptor 41; label getter 0xC0000238 hooked (ldr r3,[pc,#0]; bx r3; .word t0_label)
 MENU_PATCHES = $(foreach a,c003ed58 c005f150 c0069a7c c0088034 c012ea2c c012ef2c,--word $(a)=menu_items:c012f138) \
 	--half c012f0f0=4911:a111 --half c012f118=4807:a007 --word c012f138=menu_items:00050036 \
-	--half c012f106=2dcd:2dc9 --half c012ed3c=2dcd:2dc9 --half c012ed42=22cc:22c8 --half c0150430=0007:0003 \
+	--half c012f106=2dce:2dc9 --half c012ed3c=2dce:2dc9 --half c012ed42=22cd:22c8 --half c0150430=0008:0003 \
 	--half c005e5f8=4b06:a306 --word c005e614=str_map:00010099 \
 	--half c0060574=7f08:7f00 --ptr c0060578=dmrid_get:00000000 --ptr c006057c=dmrid_set:00000000 \
 	--word c0060580=dig_cs1:00000000 --word c0060584=dig_cs2:00000000 \
@@ -58,7 +59,7 @@ SD_PATCHES = --bl c01644b8=fs_hook:c007fef0
 # digital TX frequency trim (trim.c): TX-on frequency call, list editor 130 for menu item 204 (996)
 #  bl @ 0xC00C561E (TX on: c00632c4(hz, band)) -> tx_freq; item->editor lookup c003dea0 and T1 option text c0003d54
 #  replaced (ldr r3,[pc,#0]; bx r3; .word fn); list-editor descriptor table 0xC003ED5C relocated (5 literals)
-TRIM_PATCHES = --bl c00c561e=tx_freq:c00632c4 \
+TRIM_PATCHES = --bl c00c561e=tx_freq:c00632c4 --bl c00c582c=tx_off:c00c5898 \
 	--half c003dea0=4b00:b430 --half c003dea2=4718:0001 --ptr c003dea4=le_lookup:00102200 \
 	--half c0003d54=4b00:b538 --half c0003d56=4718:0004 --ptr c0003d58=t1_text:f00b000d \
 	$(foreach a,c003e180 c003e354 c003e808 c003e86c c003ed50,--word $(a)=le_desc:c003ed5c) \
@@ -74,7 +75,7 @@ image: callerid.elf
 	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(LOGO_PATCH)
 
 clean:
-	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o logo.o callerid.elf debugcat.o debugcat.elf
+	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o logo.o callerid.elf debugcat.o debugcat.elf
 .PHONY: image clean
 
 # ---- debug CAT commands (ZV ZR ZW ZS ZT ZK ZE), installed on top of the caller-ID image

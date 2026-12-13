@@ -37,17 +37,20 @@
 #define DISP_SEL      (*(volatile uint8_t *)0xC235E2F8u)                    /* active (PTT) band */
 #define BAND_CLASS(b) (*(volatile uint8_t *)(0xC235D3C8u + (b) * 0x14u + 2u))   /* 0 FM, 3 DV, 2 DR */
 
-/* settings 0x10EC: {u8 sel, u8 ~sel, s16 learned Hz (0x7FFF = none)}; sel 0 = Auto, 1..41 = -1000 + (sel-1)*50 */
+/* settings 0x10EC: {u8 sel, u8 ~sel, s16 learned Hz (0x7FFF = none)}. sel bits 0..5: 0 = Auto, 1..41 = -1000 +
+   (n-1)*50 Hz; bit 7: menu 997 "DMR Hotspot" = Simplex (the settings page has no other free bytes) */
 #define TRIM_ADDR  0x10ECu
 #define TRIM_NOPT  42
 #define TRIM_STEP  50
 #define TRIM_NONE  0x7FFF
+#define SEL_TRIM   0x3Fu
+#define SEL_SIMPLEX 0x80u
 typedef struct { uint8_t sel, nsel; int16_t learned; } trim_set_t;
 
 static void trim_read(trim_set_t *t)
 {
     SET_RD(TRIM_ADDR, 4, t);
-    if ((uint8_t)~t->nsel != t->sel || t->sel >= TRIM_NOPT) { t->sel = 0; t->learned = TRIM_NONE; }
+    if ((uint8_t)~t->nsel != t->sel || (t->sel & 0x40u) || (t->sel & SEL_TRIM) >= TRIM_NOPT) { t->sel = 0; t->learned = TRIM_NONE; }
     if (t->learned != TRIM_NONE && (t->learned < -2000 || t->learned > 2000)) t->learned = TRIM_NONE;
 }
 static void trim_write(trim_set_t *t)
@@ -78,7 +81,7 @@ int32_t tx_trim_hz(void)
 {
     trim_set_t t;
     trim_read(&t);
-    if (t.sel) return -1000 + (int32_t)(t.sel - 1) * TRIM_STEP;
+    if (t.sel & SEL_TRIM) return -1000 + (int32_t)((t.sel & SEL_TRIM) - 1) * TRIM_STEP;
     return t.learned == TRIM_NONE ? 0 : t.learned;
 }
 
@@ -88,23 +91,50 @@ static int digital_keyup(void)
     return TXCFG[0] == TXCFG_MAGIC && kind >= 1 && kind <= 4 && (cls == 2 || cls == 3);
 }
 
+/* backlight during digital TX: stock lights the display on key release and turns it off 10 s later (timer 0x8f),
+   so a longer key-up went dark mid-transmission. c003975c(0, 1) lights it without the auto-off timer; TX off
+   (c00c5898) restarts the timer, so it stays lit for the whole TX and 10 s after, as after a key press. */
+#define LAMP_REQUEST ((void (*)(uint32_t, uint32_t))0xc003975du)
+#define TX_OFF       ((void (*)(void))0xc00c5899u)
+
 uint32_t tx_trim_used;                          /* last applied trim (debug: ZR) */
-void tx_freq(uint32_t hz, uint32_t band)        /* replaces bl c00632c4 @ 0xC00C561E */
+static uint8_t tx_lamp;
+void tx_freq(uint32_t hz, uint32_t band)        /* replaces bl c00632c4 @ 0xC00C561E (TX on) */
 {
-    int32_t t = digital_keyup() ? tx_trim_hz() : 0;
+    int dig = digital_keyup();
+    int32_t t = dig ? tx_trim_hz() : 0;
     tx_trim_used = (uint32_t)t;
     TX_SET((uint32_t)((int32_t)hz + t), band);
+    if (dig) { LAMP_REQUEST(0, 1); tx_lamp = 1; }
+}
+void tx_off(void)                               /* replaces bl c00c5898 @ 0xC00C582C (back to RX) */
+{
+    TX_OFF();
+    if (tx_lamp) { tx_lamp = 0; LAMP_REQUEST(0, 0); }
 }
 
 /* ---- menu item 204 "Digital TX Trim": list editor 130 ---- */
-uint32_t trim_get(void) { trim_set_t t; trim_read(&t); return t.sel; }
+uint32_t trim_get(void) { trim_set_t t; trim_read(&t); return t.sel & SEL_TRIM; }
 void trim_set(uint32_t v)
 {
     trim_set_t t;
     trim_read(&t);
-    t.sel = (uint8_t)(v < TRIM_NOPT ? v : 0);
+    t.sel = (uint8_t)((t.sel & SEL_SIMPLEX) | (v < TRIM_NOPT ? v : 0));
     trim_write(&t);
 }
+
+/* ---- menu item 205 "DMR Hotspot" (997): list editor 131, Duplex (walk the repeater) / Simplex (blind wake-up) ---- */
+uint32_t dmr_simplex(void) { trim_set_t t; trim_read(&t); return (t.sel & SEL_SIMPLEX) ? 1u : 0u; }
+uint32_t hs_get(void) { return dmr_simplex(); }
+void hs_set(uint32_t v)
+{
+    trim_set_t t;
+    trim_read(&t);
+    t.sel = (uint8_t)((t.sel & SEL_TRIM) | (v == 1 ? SEL_SIMPLEX : 0u));
+    trim_write(&t);
+}
+#define T1_HS 0x7100
+__attribute__((aligned(4))) const int16_t hs_opts[2] = { T1_HS, T1_HS + 1 };
 
 #define T1_OURS 0x7000
 __attribute__((aligned(4))) const int16_t trim_opts[TRIM_NOPT] = {
@@ -113,7 +143,7 @@ __attribute__((aligned(4))) const int16_t trim_opts[TRIM_NOPT] = {
     O8(0), O8(8), O8(16), O8(24), O8(32), T1_OURS + 40, T1_OURS + 41
 };
 
-/* list-editor descriptors: copy of the 130 stock ones (20 B each) + ours, 130:
+/* list-editor descriptors: copy of the 130 stock ones (20 B each) + ours, 130 (trim) and 131 (hotspot):
    {u8 min, u8 max, u8 default, u8 0x5f, get(), set(v), extra, s16 *options} */
 #ifndef MENU_SRC
 #error "MENU_SRC: firmware image to copy the stock descriptors from"
@@ -126,6 +156,8 @@ __asm__(
     "    .incbin \"" MENU_SRC "\", 0x3ed5c, 2600\n"
     "    .byte 0, 41, 0, 0x5f\n"
     "    .word trim_get, trim_set, 0, trim_opts\n"
+    "    .byte 0, 1, 0, 0x5f\n"
+    "    .word hs_get, hs_set, 0, hs_opts\n"
     "    .text\n");
 
 /* item -> list editor (replaces c003dea0): stock {u16 item, u16 editor} pairs at 0xC003DECC, 0xFFFF end, else 0 */
@@ -133,6 +165,7 @@ uint32_t le_lookup(uint32_t item)
 {
     const volatile uint16_t *p = (const volatile uint16_t *)0xc003deccu;
     if (item == 204) return 130;
+    if (item == 205) return 131;
     for (; p[0] != 0xFFFFu; p += 2)
         if (p[0] == item) return p[1] & 0xFFu;
     return 0;
@@ -155,6 +188,11 @@ void t1_text(char *dst, int idx)
 {
     char t[20], *p = t;
     int i;
+    if (idx == T1_HS || idx == T1_HS + 1) {
+        const char *s = idx == T1_HS ? "Duplex" : "Simplex";
+        for (i = 0; i < 20; i++) { dst[i] = *s; if (*s) s++; }
+        return;
+    }
     if (idx < T1_OURS || idx >= T1_OURS + TRIM_NOPT) {
         MEMCPY(dst, (const char *)0xc0003d88u + idx * 40 + (LANG() == 1 ? 20 : 0), 20);
         return;

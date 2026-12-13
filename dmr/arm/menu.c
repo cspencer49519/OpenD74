@@ -57,6 +57,12 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
+    /* item 205: "DMR Hotspot" (label 0x7F05), kind 0 = list editor 131 (trim.c): Duplex / Simplex */
+    "    .hword 0x7F05\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
     "    .text\n");
 
 /* text-editor item -> descriptor id map (stock pairs at 0xc005e614 + ours), 0xFFFF terminated */
@@ -160,10 +166,10 @@ void ric_set(const char *buf)
 }
 
 /* ---- label getter hook (0xC0000238: ldr r3,[pc,#0]; bx r3; .word t0_label|1) ---- */
-static const char t0_ext[5][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim" };
+static const char t0_ext[6][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "DMR Hotspot" };
 void t0_label(char *dst, int idx)
 {
-    const char *s = (idx >= 0x7F00 && idx < 0x7F05) ? t0_ext[idx - 0x7F00]
+    const char *s = (idx >= 0x7F00 && idx < 0x7F06) ? t0_ext[idx - 0x7F00]
                   : (const char *)0xc000026cu + idx * 0x28 + (LANG() == 1 ? 0x14 : 0);
     MEMCPY(dst, s, 0x14);
 }
