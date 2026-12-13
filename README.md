@@ -42,7 +42,7 @@ segments, and the radio keeps every stock feature.
 | YSF / System Fusion (V/D mode 2) | yes | yes (DG-ID) | AMBE+2 |
 | NXDN48 | yes | yes (talk group / unit call, RAN) | AMBE+2 |
 | M17 | yes | yes | Codec2 3200 |
-| P25 Phase 1 | yes, caller ID + talkgroup | yes (group call) | IMBE |
+| P25 Phase 1 | yes, caller ID + talkgroup | yes (group / unit call) | IMBE |
 | POCSAG pager | yes, as APRS-style messages | no | – |
 | D-STAR, FM, APRS | stock | stock | stock |
 
@@ -53,9 +53,10 @@ Also included:
   call picks the mode.
 - **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
-- **Menu items** for DMR ID, NXDN ID, Pager RIC, Digital TX Trim and DMR Hotspot (Configuration → System 993–997); menu 991
+- **Menu items** for DMR ID, NXDN ID, Pager RIC, Digital TX Trim, DMR Hotspot and P25 NAC (Configuration → System
+  993–998); menu 991
   shows the OpenD74
-  version (V0.01b, also shown as "Current Version" in programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
+  version (V0.02b, also shown as "Current Version" in programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
 - **SD-card logs:** last-heard and received pages, as CSV.
 - **A full-screen power-on logo**, replaceable with any 240 × 180 image.
@@ -119,8 +120,11 @@ from hotspot parrots. The one exception is marked.
   To teach it, let the radio hear one DMR transmission through the hotspot, for example someone else's call or a
   parrot reply. It keeps the value across power-off.
 
-  On the test radio, Auto learned +399…+442 Hz (HackRF reference: about +506), and every D74 key-up then reached
-  the hotspot with 0.4–1.0% BER.
+  On the test radio, Auto learned +337…+442 Hz over several days, and every D74 key-up reached the hotspot with
+  0.1–1.0% BER. A sweep of fixed values into the P25 parrot gave 1.4% BER at +50 Hz, 0.1–0.2% at +250…+350 Hz,
+  2.5% at +650 Hz and nothing at +950 Hz: the best value was about +330 Hz, and Auto had learned +337. A HackRF
+  measured the radio alone at about +506 Hz; Auto measures it against the hotspot, whose own oscillator is off
+  too, and that difference is what matters.
 
   If you prefer a fixed value:
   1. Key up to a parrot.
@@ -141,7 +145,12 @@ from hotspot parrots. The one exception is marked.
   voice; for P25 each frame is decoded to its voice model and re-quantized as IMBE. Through the hotspot's TG 10
   parrot it sounds good, but the parrot plays it back through the same open-source decoder. How it sounds on a
   commercial P25 radio or a scanner has not been checked yet. Reports welcome.
-- **P25 transmit uses NAC 0x293** (MMDVMHost's default), group calls only. A hotspot set to another NAC ignores it.
+- **P25 NAC (menu 998).** A P25 hotspot or repeater silently ignores calls with the wrong NAC. **Auto** (the default)
+  copies the NAC of the last P25 call the radio heard on a DV band whose UR is a P25 target, and uses 0x293
+  (MMDVMHost's default) until it has heard one. Or type a fixed NAC as 1–3 hex digits (keys 2 and 3 give A–C and
+  D–F by repeated presses). **If P25 transmit stops working, check menu 998 first**, or set it to a fixed 293.
+- **P25 unit calls (`U<id>`) unlink Pi-Star's P25Gateway** from its talkgroup (relink from the dashboard or with
+  a group call); they are only useful on systems that route unit calls.
 - **Only one voice call at a time.** During an M17 call, DMR/YSF/NXDN voice on the other band is detected but not
   decoded until the call ends.
 - **The DSP is close to its limits.** CPU and memory are nearly full (see `research/ROADMAP.md` §5).
@@ -214,6 +223,7 @@ shared hotspot frequency from coming through as noise.
 | `NXPC41280` | NXDN unit call |
 | `M17ECHO`, `M17672E` | M17 to the gateway echo / reflector M17-672 E. A bare `M17` never transmits. |
 | `P2510` | P25 group call to talkgroup 10 (shown as `P25 TG10`; TG 10 = the gateway's parrot); source = your DMR ID |
+| `U3100000` | P25 unit call to ID 3100000 (shown as `P25 U3100000`) |
 | anything else | D-STAR (stock) |
 
 The UR line then shows the target, for example `DMR TG91 TS2` or a talkgroup name from the SD card. Set your IDs
@@ -222,7 +232,8 @@ under **Menu → Configuration → System**:
 - **994 NXDN ID**;
 - **995 Pager RIC**: only pages to this RIC pop up; 0 shows all;
 - **996 Digital TX Trim**: see [Known issues](#known-issues);
-- **997 DMR Hotspot**: **Duplex** (the default) or **Simplex**; see below.
+- **997 DMR Hotspot**: **Duplex** (the default) or **Simplex**; see below;
+- **998 P25 NAC**: **Auto** (the default) or a fixed NAC; see [Known issues](#known-issues).
 
 **Starting a DMR call: just press PTT and hold it.** With 997 = Duplex, the D74 "walks the repeater" like a
 commercial DMR radio:
@@ -230,7 +241,7 @@ commercial DMR radio:
 2. It drops back to receive while you keep holding PTT, and listens for the hotspot's downlink.
 3. When the hotspot answers, it keys up again by itself and sends the call, timed to the downlink.
 
-When the hotspot answers you hear a short **talk-permit beep** and the radio keys up again, about 2 s after you
+When the hotspot answers you hear a short **talk-permit beep** and the radio keys up again, under 1 s after you
 press PTT: start talking then.
 If nothing answers, it wakes the hotspot again, up to 6 tries, then gives up with a **deny beep**. A duplex hotspot (two antennas or two
 radio chips, like the MMDVM Dual Hat) or a repeater answers every time. A **simplex** hotspot never transmits
@@ -246,7 +257,7 @@ For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 ech
 **P25.** Set UR to `P25` plus a talkgroup number, such as `P2510`, or name an FM memory channel `P25…` (receive only).
 The radio then decodes P25 Phase 1 voice from any NAC, and shows the caller (P25 IDs on the hotspot networks are DMR
 IDs, so names come from `USERS.DB`) and the talkgroup. Encrypted calls are detected and stay muted. PTT sends a P25
-group call to that talkgroup with your **DMR ID** (menu 993) as the source and NAC 0x293; with no DMR ID set, PTT
+group call to that talkgroup with your **DMR ID** (menu 993) as the source and the NAC from menu 998; with no DMR ID set, PTT
 sends ordinary D-STAR. `P25…` UR calls
 take precedence over the DMR private-call form `P…`: to make a DMR private call to an ID that starts with 25,
 write it as `PC25…`.
@@ -264,7 +275,8 @@ Tested with an MMDVM duplex hotspot.
 - **DMR:** tested on a duplex hotspot (BrandMeister). Simplex hotspots are untested.
 - **NXDN:** needs a matching RAN.
 - **M17:** needs an M17-capable stack, because upstream MMDVMHost dropped M17. Examples: WPSD, or an M17 gateway.
-- **P25:** enable P25 in the hotspot (Pi-Star: P25 Mode + P25 Network), with NAC 293 (the default) for transmit.
+- **P25:** enable P25 in the hotspot (Pi-Star: P25 Mode + P25 Network). The radio's NAC (menu 998) must match the
+  hotspot's (default 293).
   The hotspot's ID must be your DMR ID (Pi-Star's SelfOnly). The radio decodes any NAC. The gateway's parrot is
   talkgroup 10. Tested: BER 0.4% into an MMDVM duplex hotspot.
 - **POCSAG:** pages come from DAPNET through the hotspot, usually on 439.9875 MHz.
@@ -363,7 +375,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the OpenD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V0.01b**.
+   **Menu → Configuration → System → 991 Version** should show **V0.02b**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -376,7 +388,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows OpenD74's version (V0.01b). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows OpenD74's version (V0.02b). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting

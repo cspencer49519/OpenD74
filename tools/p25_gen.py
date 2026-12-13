@@ -189,8 +189,11 @@ def ldu(nac, duid, vecs, lc_words, status=3):
     return du_symbols(nac, duid, D[112:], status)
 
 
-def lc_words(src, tg):
-    return rs_encode(bytes_to_hex([0x00, 0x00, 0x00, 0x00, tg >> 8, tg & 255, src >> 16, (src >> 8) & 255, src & 255], 12), 12)
+def lc_words(src, tg, unit=False):
+    """LDU1 LC: group voice channel user (LCF 0x00, 16-bit TG) or unit-to-unit (LCF 0x03, 24-bit target)"""
+    lc = [0x03 if unit else 0x00, 0x00, 0x00, (tg >> 16) & 255 if unit else 0x00, (tg >> 8) & 255, tg & 255,
+          src >> 16, (src >> 8) & 255, src & 255]
+    return rs_encode(bytes_to_hex(lc, 12), 12)
 
 
 def es_words(algid=0x80):

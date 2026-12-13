@@ -40,18 +40,16 @@ UI_PATCHES = --word c013db98=strip_a:00000000 --word c013dbb8=strip_b:00000000 \
 	$(foreach a,c002ed50 c002ed5c c002ed68 c002ed74 c002ed80 c002ed8c c002ed98 c002eda4 c002edb0,--ptr $(a)=dual_inactive:c0053aa9)
 # DMR ID / NXDN ID menu items (menu.c, see re/menu_notes.md option A): Configuration > System > 993 / 994 / 995 (DMR ID, NXDN ID, Pager RIC), new items 201..203
 #  item table 0xC012F138 relocated: 6 literals + 2 adr->ldr (+ the old table's first word as their literal),
-#  count bounds 201->202 / wrap 200->201, System subgroup 3->4 items; text-editor map via a literal; editor
-#  descriptor 41; label getter 0xC0000238 hooked (ldr r3,[pc,#0]; bx r3; .word t0_label)
+#  count bounds 201->202 / wrap 200->201, System subgroup 3->4 items; text-editor map via a literal;
+#  label getter 0xC0000238 hooked (ldr r3,[pc,#0]; bx r3; .word t0_label). Item 206 = 998 "P25 NAC" (bounds 207 / wrap
+#  206, System 9 items). Text-editor descriptors 0xC0060240 relocated to ed_desc (menu.c, slots 41..43 + 47): 9 literals,
+#  and the adr at 0xC0060208 becomes ldr from the old table's first word, which then holds ed_desc
 MENU_PATCHES = $(foreach a,c003ed58 c005f150 c0069a7c c0088034 c012ea2c c012ef2c,--word $(a)=menu_items:c012f138) \
 	--half c012f0f0=4911:a111 --half c012f118=4807:a007 --word c012f138=menu_items:00050036 \
-	--half c012f106=2dce:2dc9 --half c012ed3c=2dce:2dc9 --half c012ed42=22cd:22c8 --half c0150430=0008:0003 \
+	--half c012f106=2dcf:2dc9 --half c012ed3c=2dcf:2dc9 --half c012ed42=22ce:22c8 --half c0150430=0009:0003 \
 	--half c005e5f8=4b06:a306 --word c005e614=str_map:00010099 \
-	--half c0060574=7f08:7f00 --ptr c0060578=dmrid_get:00000000 --ptr c006057c=dmrid_set:00000000 \
-	--word c0060580=dig_cs1:00000000 --word c0060584=dig_cs2:00000000 \
-	--half c0060588=7f05:7f00 --ptr c006058c=nxdnid_get:00000000 --ptr c0060590=nxdnid_set:00000000 \
-	--word c0060594=dig_cs1:00000000 --word c0060598=dig_cs2:00000000 \
-	--half c006059c=7f07:7f00 --ptr c00605a0=ric_get:00000000 --ptr c00605a4=ric_set:00000000 \
-	--word c00605a8=dig_cs1:00000000 --word c00605ac=dig_cs2:00000000 \
+	$(foreach a,c005e850 c005eb7c c005ee5c c005f144 c005f3b8 c005f5c4 c005f8fc c005fbc0 c005ff54,--word $(a)=ed_desc:c0060240) \
+	--half c0060208=480d:a00d --word c0060240=ed_desc:007f7f00 \
 	--half c0000238=4b00:b538 --half c000023a=4718:0004 --ptr c000023c=t0_label:f00f000d \
 	--bl c005eba2=ed_key:c005f5c8
 # SD DMR-ID lookup (sdlook.c): Fs task main loop's dispatcher call -> fs_hook (handles 0x01208001, else stock)
@@ -70,9 +68,9 @@ TRIM_PATCHES = --bl c00c561e=tx_freq:c00632c4 --bl c00c582c=tx_off:c00c5898 \
 BEEP_PATCHES = --ptr c011a144=beep_on:c00c2d21 --ptr c011a148=beep_off:c00c2d33
 # version shown on the radio (version.c): version getter c006a72c -> ldr r3,[pc,#0]; bx r3; .word fw_version
 VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730=fw_version:24092500 \
-	--bytes c00000a0=56302e303162202020202020202020:56312e31312e303030202020202020 \
+	--bytes c00000a0=56302e303262202020202020202020:56312e31312e303030202020202020 \
 	--bl c002b0d2=stock_version:c0027a50 --bl c00b6200=stock_version:c0027a50
-# (header version field "V1.11.000" -> "V0.01b": bootloader "Current Version" + update-protocol compare;
+# (header version field "V1.11.000" -> "V0.02b": bootloader "Current Version" + update-protocol compare;
 #  CAT FV and c00b6200 keep reading "V1.11.000" through stock_version)
 image: callerid.elf
 	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(BEEP_PATCHES) $(LOGO_PATCH)

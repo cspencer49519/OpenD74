@@ -1,5 +1,5 @@
 /* P25 transmitter test (dmr/p25_tx.c):
- *   p25_tx_test out48k.wav truth.bin dibits.bin [ldus] [src] [tg] [nac]
+ *   p25_tx_test out48k.wav truth.bin dibits.bin [ldus] [src] [tg] [nac] [unit]
  * One call of random IMBE frames (the stop request comes after `ldus` LDUs). Writes the rendered 48 kHz
  * signal (as a discriminator would see it, for ./p25_test out48k.wav truth.bin), the IMBE frames in order
  * (truth.bin, 88 bytes each) and the transmitted dibits (one byte each, for tools/p25_tx_check.py). */
@@ -42,6 +42,7 @@ int main(int argc, char **argv)
     t.src = argc > 5 ? (uint32_t)strtoul(argv[5], 0, 0) : 1234567u;
     t.dst = argc > 6 ? (uint32_t)strtoul(argv[6], 0, 0) : 10u;
     t.nac = argc > 7 ? (uint32_t)strtoul(argv[7], 0, 0) : 0x293u;
+    t.unit = argc > 8 ? atoi(argv[8]) : 0;
     t.n_pre = 240; t.n_term = 2; t.voice = voice;
 
     /* dibit stream (no rendering) */

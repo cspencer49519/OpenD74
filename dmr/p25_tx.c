@@ -134,7 +134,8 @@ static void build_du(p25_tx_t *t, int duid)
         t->nsym = 396;
     } else if (duid == DU_LDU1 || duid == DU_LDU2) {
         uint8_t b[12] = { 0 }, w[24];
-        if (duid == DU_LDU1) {                           /* LCF 0x00 group voice, MFID 0, service options 0 */
+        if (duid == DU_LDU1) {                           /* LCF 0x00 group / 0x03 unit voice, MFID 0, service options 0 */
+            if (t->unit) { b[0] = 0x03; b[3] = (uint8_t)(t->dst >> 16); }
             b[4] = (uint8_t)(t->dst >> 8); b[5] = (uint8_t)t->dst;
             b[6] = (uint8_t)(t->src >> 16); b[7] = (uint8_t)(t->src >> 8); b[8] = (uint8_t)t->src;
             to_hex(b, 12, w);

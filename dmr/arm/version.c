@@ -6,7 +6,7 @@
  * here. CAT FV (c002b0b8) reads the header itself and keeps reporting V1.11, which PC programming software checks.
  */
 #ifndef OPEND74_VERSION
-#define OPEND74_VERSION "V0.01b"                /* up to 9 characters (the stock getter allows "V1.11.000") */
+#define OPEND74_VERSION "V0.02b"                /* up to 9 characters (the stock getter allows "V1.11.000") */
 #endif
 
 int fw_version(char *dst)

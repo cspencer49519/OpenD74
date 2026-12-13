@@ -63,11 +63,17 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
+    /* item 206: "P25 NAC" (label 0x7F06), kind 3 (text entry, editor 47: hex) */
+    "    .hword 0x7F06\n"
+    "    .byte 3, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013016f\n"
     "    .text\n");
 
 /* text-editor item -> descriptor id map (stock pairs at 0xc005e614 + ours), 0xFFFF terminated */
 __attribute__((aligned(4))) const uint16_t str_map[] = { 153, 1, 61, 8, 95, 15, 97, 16, 100, 11, 108, 17, 109, 18, 112, 19,
-                             201, 41, 202, 42, 203, 43, 0xFFFF, 0 };
+                             201, 41, 202, 42, 203, 43, 206, 47, 0xFFFF, 0 };
 
 /* digits-only key map (11 keys x 19 B multi-tap lists: keys 0..9, then the extra key) and
    character set (page 1 = the one stock uses for ASCII) */
@@ -77,6 +83,10 @@ const void *const dig_cs1[6] = { EMPTY_KEYS, dig_keys, EMPTY_KEYS, EMPTY_KEYS, E
 typedef struct { const char *chars; uint16_t count, first; } cs_page_t;
 #define EMPTY_CS { (const char *)0xc011f87cu, 0, 0 }
 const cs_page_t dig_cs2[6] = { EMPTY_CS, { "0123456789", 10, '0' }, EMPTY_CS, EMPTY_CS, EMPTY_CS, EMPTY_CS };
+/* hex: keys 2 / 3 multi-tap to A-C / D-F (as on the stock callsign keypad) */
+static const char hex_keys[11][19] = { "0", "1", "2ABC", "3DEF", "4", "5", "6", "7", "8", "9", "" };
+const void *const hex_cs1[6] = { EMPTY_KEYS, hex_keys, EMPTY_KEYS, EMPTY_KEYS, EMPTY_KEYS, EMPTY_KEYS };
+const cs_page_t hex_cs2[6] = { EMPTY_CS, { "0123456789ABCDEF", 16, '0' }, EMPTY_CS, EMPTY_CS, EMPTY_CS, EMPTY_CS };
 
 /* ---- value ---- */
 uint32_t dmr_my_id(void)                        /* 0 = not set; any task */
@@ -107,13 +117,31 @@ void dmrid_set(const char *buf)                 /* editor commit */
     SET_WR(DMRID_ADDR, 8, w);
 }
 
-/* NXDN ID (16-bit unit ID, Configuration > System > 994): settings 0x10F8 as {id, ~id} */
+/* NXDN ID (16-bit unit ID, Configuration > System > 994) and the P25 NAC setting (998): settings 0x10F8 as
+   {w, ~w}, w = NXDN ID (bits 0..15, 0 = not set) | P25 NAC word << 16. The NAC word was always 0 in the older
+   {id, ~id} format, which reads as "Auto, nothing learned"; erased flash (no valid pair) reads the same. */
 #define NXDNID_ADDR 0x10F8u
-uint32_t nxdn_my_id(void)
+#define P25_FIXED   0x8000u                     /* NAC word bit 15: fixed NAC (bits 0..11); else Auto, bits 0..11 =
+                                                   the learned NAC (0 = none) */
+#define P25_NAC_DEFAULT 0x293u                  /* MMDVMHost default */
+static void nx_read(uint32_t *id, uint32_t *nacw)
 {
     uint32_t v[2];
     SET_RD(NXDNID_ADDR, 8, v);
-    return (v[1] == ~v[0] && v[0] - 1u < 65535u) ? v[0] : 0;
+    if (v[1] != ~v[0]) { *id = 0; *nacw = 0; return; }
+    *id = v[0] & 0xFFFFu; *nacw = v[0] >> 16;
+}
+static void nx_write(uint32_t id, uint32_t nacw)
+{
+    uint32_t w[2];
+    w[0] = (id & 0xFFFFu) | (nacw & 0xFFFFu) << 16; w[1] = ~w[0];
+    SET_WR(NXDNID_ADDR, 8, w);
+}
+uint32_t nxdn_my_id(void)
+{
+    uint32_t id, nw;
+    nx_read(&id, &nw);
+    return id - 1u < 65535u ? id : 0;
 }
 void nxdnid_get(char *buf)
 {
@@ -127,12 +155,54 @@ void nxdnid_get(char *buf)
 }
 void nxdnid_set(const char *buf)
 {
-    uint32_t v = 0, w[2];
+    uint32_t v = 0, id, nw;
     int n = 0;
     while (n < 5 && buf[n] >= '0' && buf[n] <= '9') v = v * 10u + (uint32_t)(buf[n++] - '0');
-    if (n && v - 1u < 65535u) { w[0] = v; w[1] = ~v; }
-    else { w[0] = 0xFFFFFFFFu; w[1] = 0xFFFFFFFFu; }
-    SET_WR(NXDNID_ADDR, 8, w);
+    nx_read(&id, &nw);
+    nx_write(n && v - 1u < 65535u ? v : 0, nw);          /* empty / out of range: not set */
+}
+
+/* P25 NAC (998): "Auto" = the NAC of the last P25 call heard (0x293 until one is), or a fixed hex value */
+uint32_t p25_tx_nac(void)
+{
+    uint32_t id, nw, n;
+    nx_read(&id, &nw);
+    n = nw & 0xFFFu;
+    return (nw & P25_FIXED) ? n : n ? n : P25_NAC_DEFAULT;
+}
+void p25_nac_heard(uint32_t nac)                /* UI task; written only when it changes (flash wear) */
+{
+    uint32_t id, nw;
+    nac &= 0xFFFu;
+    nx_read(&id, &nw);
+    if ((nw & P25_FIXED) || !nac || (nw & 0xFFFu) == nac) return;
+    nx_write(id, nac);
+}
+static const char hexd[16] = { '0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F' };
+#define ED_TEXT ((char *)0xc235a8dcu)            /* the text editor's buffer (filled by get() on open) */
+void nac_get(char *buf)                         /* menu row: "Auto" or 3 hex digits; editor: empty for Auto */
+{
+    uint32_t id, nw;
+    nx_read(&id, &nw);
+    if (!(nw & P25_FIXED)) {
+        if (buf == ED_TEXT) { buf[0] = 0; return; }  /* the editor opens empty: type a NAC, or ENT keeps Auto */
+        buf[0] = 'A'; buf[1] = 'u'; buf[2] = 't'; buf[3] = 'o'; buf[4] = 0; return;
+    }
+    buf[0] = hexd[(nw >> 8) & 15]; buf[1] = hexd[(nw >> 4) & 15]; buf[2] = hexd[nw & 15]; buf[3] = 0;
+}
+void nac_set(const char *buf)                   /* 1..4 hex digits <= FFF: fixed; anything else (empty, "Auto"): Auto */
+{
+    uint32_t v = 0, id, nw;
+    int n = 0;
+    for (;; n++) {
+        char c = buf[n];
+        int x = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (x < 0 || n >= 4) break;
+        v = v * 16u + (uint32_t)x;
+    }
+    nx_read(&id, &nw);
+    if (n && !buf[n] && v <= 0xFFFu) nx_write(id, P25_FIXED | v);
+    else if (nw & P25_FIXED) nx_write(id, 0);       /* back to Auto (learn again) */
 }
 
 /* Pager RIC (21-bit POCSAG address, Configuration > System > 995): settings 0x10E4 as {ric, ~ric}.
@@ -166,10 +236,10 @@ void ric_set(const char *buf)
 }
 
 /* ---- label getter hook (0xC0000238: ldr r3,[pc,#0]; bx r3; .word t0_label|1) ---- */
-static const char t0_ext[6][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "DMR Hotspot" };
+static const char t0_ext[7][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "DMR Hotspot", "P25 NAC" };
 void t0_label(char *dst, int idx)
 {
-    const char *s = (idx >= 0x7F00 && idx < 0x7F06) ? t0_ext[idx - 0x7F00]
+    const char *s = (idx >= 0x7F00 && idx < 0x7F07) ? t0_ext[idx - 0x7F00]
                   : (const char *)0xc000026cu + idx * 0x28 + (LANG() == 1 ? 0x14 : 0);
     MEMCPY(dst, s, 0x14);
 }
@@ -179,11 +249,36 @@ void t0_label(char *dst, int idx)
  * cycles inside its list in the same cell). Our lists are single digits, so "33" would stay "3".
  * State 3 (stock: set after a character was chosen with the dial) makes the next key advance first.
  * Installed by retargeting the only call, bl @ 0xc005eba2. */
-#define ED_STATE  ((volatile uint8_t *)0xc2214c1au)          /* [0] editor id, [1] entry state */
+#define ED_STATE  ((volatile uint8_t *)0xc2214c1au)          /* [0] editor id, [1] entry state, [3] cursor */
+#define ED_BUF    ((volatile char *)0xc235a8dcu)            /* editor characters */
 #define ED_KEY    ((int (*)(uint32_t, uint32_t))0xc005f5c9u)
 int ed_key(uint32_t key, uint32_t arg)
 {
     int r = ED_KEY(key, arg);
     if (ED_STATE[0] >= 41 && ED_STATE[0] <= 43 && ED_STATE[1] == 2) ED_STATE[1] = 3;
+    if (ED_STATE[0] == 47 && ED_STATE[1] == 2) {             /* hex: only keys 2 / 3 multi-tap (2ABC, 3DEF) */
+        char c = ED_BUF[ED_STATE[3]];
+        if (!(c == '2' || c == '3' || (c >= 'A' && c <= 'F'))) ED_STATE[1] = 3;
+    }
     return r;
 }
+
+/* ---- text-editor descriptors: the stock table (0xC0060240, 47 x 20 B) relocated with slot 47 appended ----
+   {u8 maxlen, u8 jpflag, u8 jp2, u8 0, get(buf), set(buf), keymap pages, charset pages}. Slots 41..43 were empty in
+   stock (DMR ID, NXDN ID, Pager RIC); 47 = P25 NAC. 9 literal references and one adr are repointed (Makefile). */
+__asm__(
+    "    .section .rodata.ed_desc, \"a\"\n"
+    "    .balign 4\n"
+    "    .global ed_desc\n"
+    "ed_desc:\n"
+    "    .incbin \"" MENU_SRC "\", 0x60240, 820\n"          /* slots 0..40 */
+    "    .byte 8, 0x7f, 0x7f, 0\n"
+    "    .word dmrid_get, dmrid_set, dig_cs1, dig_cs2\n"     /* 41 */
+    "    .byte 5, 0x7f, 0x7f, 0\n"
+    "    .word nxdnid_get, nxdnid_set, dig_cs1, dig_cs2\n"   /* 42 */
+    "    .byte 7, 0x7f, 0x7f, 0\n"
+    "    .word ric_get, ric_set, dig_cs1, dig_cs2\n"         /* 43 */
+    "    .incbin \"" MENU_SRC "\", 0x605b0, 60\n"           /* slots 44..46 */
+    "    .byte 4, 0x7f, 0x7f, 0\n"
+    "    .word nac_get, nac_set, hex_cs1, hex_cs2\n"         /* 47 */
+    "    .text\n");

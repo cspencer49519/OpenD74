@@ -1,8 +1,10 @@
 /*
  * P25 Phase 1 (C4FM) voice transmitter for the TH-D74 DSP project:
  *   preamble (+3 -3 ..., as MMDVM) -> HDU -> LDU1, LDU2, ... -> TDU x n_term
- * HDU: MI 0, ALGID 0x80 (clear), KID 0, MFID 0, talkgroup; RS(36,20,17) + Golay(18,6,8).
- * LDU1: group voice channel user LC (LCF 0x00, talkgroup, source ID); RS(24,12,13) + Hamming(10,6,3).
+ * HDU: MI 0, ALGID 0x80 (clear), KID 0, MFID 0, talkgroup (unit call: the target's low 16 bits, as MMDVMHost);
+ *      RS(36,20,17) + Golay(18,6,8).
+ * LDU1: group voice channel user LC (LCF 0x00, talkgroup, source ID) or unit-to-unit voice channel user (LCF 0x03,
+ *       24-bit target, source ID); RS(24,12,13) + Hamming(10,6,3).
  * LDU2: encryption sync (MI 0, ALGID 0x80, KID 0); RS(24,16,9) + Hamming(10,6,3). Low speed data 0.
  * NID: NAC + DUID, BCH(63,16) + parity bit. Status symbols "10" (subscriber, inbound).
  * Each LDU's 9 IMBE frames are taken from the voice callback just before their slot goes out (latency about
@@ -25,7 +27,8 @@ typedef void (*p25_tx_voice_cb)(void *ctx, char d[88]);
 typedef struct {
     /* configuration (set before p25_tx_start) */
     uint32_t src;            /* 24-bit source ID (the networks use DMR IDs) */
-    uint32_t dst;            /* 16-bit talkgroup */
+    uint32_t dst;            /* 16-bit talkgroup, or 24-bit unit ID (unit call) */
+    int      unit;           /* 1 = unit-to-unit call (LC format 0x03), 0 = group call (0x00) */
     uint32_t nac;            /* 12 bits */
     int      n_pre;          /* preamble symbols */
     int      n_term;         /* TDUs at the end */

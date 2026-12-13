@@ -51,14 +51,37 @@ static int check_fec(int n)
         memcpy(fr2, fr, sizeof fr);
         e = imbe_ecc(fr2, d2, &e0);
         if (e != 0 || memcmp(d, d2, 88)) { bad++; continue; }
-        /* one error in each Golay word c0..c3 */
+        /* one error in each codeword c0..c6 (data or parity part) */
         memcpy(fr2, fr, sizeof fr);
-        for (r = 0; r < 4; r++) { j = (int)((rs >> 8) % 23u); rbit(); fr2[r][j] ^= 1; }   /* Golay words (mbelib's Hamming(15,11)
-                                                                    syndrome table mis-corrects some single errors) */
+        for (r = 0; r < 7; r++) { j = (int)((rs >> 8) % (r < 4 ? 23u : 15u)); rbit(); fr2[r][j] ^= 1; }
         e = imbe_ecc(fr2, d2, &e0);
         if (memcmp(d, d2, 88)) bad++;
     }
     printf("FEC: %d frames, %d bad\n", n, bad);
+    return bad;
+}
+
+/* Hamming(15,11): every codeword, every single-bit error */
+static int check_hamming(void)
+{
+    int u, j, bad = 0;
+    for (u = 0; u < 2048; u++) {
+        char d[88] = { 0 }, fr[8][23], in[15], out[15];
+        int i;
+        for (i = 0; i < 11; i++) d[48 + i] = (char)((u >> (10 - i)) & 1);
+        imbe_fec_encode(d, fr);                          /* c4 = fr[4], whitened: undo by re-encoding only c4 */
+        {   unsigned blk = (unsigned)u << 4; static const unsigned H[4] = { 0x7f08, 0x78e4, 0x66d2, 0x55b1 };
+            for (i = 0; i < 4; i++) { unsigned x = blk & H[i] & 0x7ff0u; x ^= x >> 8; x ^= x >> 4; x ^= x >> 2; x ^= x >> 1;
+                                      blk |= (x & 1u) << (3 - i); }
+            for (i = 0; i < 15; i++) in[i] = (char)((blk >> i) & 1); }
+        if (imbe_hamming1511(in, out) != 0 || memcmp(in, out, 15)) { bad++; continue; }
+        for (j = 0; j < 15; j++) {
+            char e[15];
+            memcpy(e, in, 15); e[j] ^= 1;
+            if (imbe_hamming1511(e, out) != 1 || memcmp(in, out, 15)) bad++;
+        }
+    }
+    printf("Hamming(15,11): 2048 codewords x 15 single errors, %d bad\n", bad);
     return bad;
 }
 
@@ -151,7 +174,7 @@ static void speech(const char *mf, const char *wref, const char *wimbe, float ga
 
 int main(int argc, char **argv)
 {
-    int bad = check_fec(20000) + check_requant(20000);
+    int bad = check_hamming() + check_fec(20000) + check_requant(20000);
     {
         mbe_parms c, p, pe;
         mbe_initMbeParms(&c, &p, &pe);

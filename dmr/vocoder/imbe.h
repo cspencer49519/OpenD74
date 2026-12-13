@@ -6,6 +6,8 @@
 /* fr[8][23] in mbelib's order (c0..c7) -> 88 data bits; fr is corrected/descrambled in place.
    Returns corrected bits over all codewords; *errs0 (may be NULL) gets c0's. */
 int imbe_ecc(char fr[8][23], char d[88], int *errs0);
+/* Hamming(15,11) codeword (bit j at [j], data 14..4) -> corrected; 1 if a bit was fixed (used by imbe_ecc) */
+int imbe_hamming1511(const char *in, char *out);
 /* 0 = ok, 1 = invalid / silence (repeat the last frame) */
 int imbe_decode_parms(const char *d, mbe_parms *cur, mbe_parms *prev);
 

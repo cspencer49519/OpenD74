@@ -20,6 +20,19 @@ state}`), so the UI, radio and DSP-control tasks run their normal release and pr
 | Beep message 0xd10001 posted from task 0xf | Silent, and the player's "beep done" 0xd10202 back to task 0xf is a fatal unknown event that froze the radio. Posting as the UI (src 0x10) was also silent. The UI beep `c0043518` called from our redraw hook was silent too. Unsolved. |
 | PTT state from the UI flag 0xc235df32, or GP0[15] | Both follow the TX state, not the button. The key-flow record 0xc235a221 also holds injected states. |
 
+### Faster walk (13 Dec 2026, measured at 2.6 ms resolution over debug CAT)
+
+Before: press → TX live 57 ms → wake-up → our drop at +0.44 s → **TX off only at +1.72 s** → RX → permit beep → re-key;
+press-to-call ≈ 2.1 s. The radio task accepts the injected release at once (DV substate 4) and its release path
+(`c00cb140` → `0xed0901` → `c00eecc8`, because D-STAR struct byte 0 ≠ 4) asks the DSP to finish; the ARM then waits
+for the stock DSP generator's "TX done". That generator sends EOT only when CE=1 **and** its slow-data payload is
+through (CF `0x118280CF` = 0, D0 `0x118280D0` = 0): the TX message superframe and then the GPS/D-PRS string
+(~110 bytes at 5 bytes per 40 ms) held it to ~1.7 s after key-up (`research/dstar_eot.md`). The hook now clears
+CF and D0 every block after it hands the end flag back, while the generator state (`0x1182777C`) is 1..6, in all
+our digital modes (stock D-STAR is untouched: `tx_on` is off there).
+After: drop → TX off **23 ms**, RX 50 ms later, permit beep ~70 ms into RX, call live ≈ **0.84 s** after the press.
+DMR parrot 0.4% BER, P25 0.5 s call 0.2%, plain D-STAR and FM key-ups normal.
+
 ## 0. Corrections to `arm_modes_ui.md` 2.x (H)
 
 | Old statement | Actual |

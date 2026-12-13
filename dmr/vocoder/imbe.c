@@ -14,6 +14,30 @@
 #include "imbe.h"
 #include "imbe_tab.h"
 
+/* Hamming(15,11) with mbelib's check rows (hammingGenerator = MMDVMHost encode15113_1): syndrome bit (3 - i) =
+   parity of (word & row i); a single error at bit j gives the syndrome column of j. mbelib's own decoder flips
+   bit (syndrome - 1) instead, which mis-corrects about a third of single errors. Returns 1 if a bit was fixed. */
+static const uint16_t ham_rows[4] = { 0x7f08, 0x78e4, 0x66d2, 0x55b1 };
+int imbe_hamming1511(const char *in, char *out)
+{
+    unsigned w = 0, s = 0;
+    int i, j, fixed = 0;
+    for (j = 14; j >= 0; j--) w = (w << 1) | (unsigned)(in[j] & 1);
+    for (i = 0; i < 4; i++) {
+        unsigned x = w & ham_rows[i];
+        x ^= x >> 8; x ^= x >> 4; x ^= x >> 2; x ^= x >> 1;
+        s |= (x & 1u) << (3 - i);
+    }
+    if (s)
+        for (j = 0; j < 15; j++) {
+            unsigned c = 0;
+            for (i = 0; i < 4; i++) c |= ((ham_rows[i] >> j) & 1u) << (3 - i);
+            if (c == s) { w ^= 1u << j; fixed = 1; break; }
+        }
+    for (j = 0; j < 15; j++) out[j] = (char)((w >> j) & 1);
+    return fixed;
+}
+
 /* imbe_fr[8][23] as mbelib orders it (c0..c7, bit j of a codeword at [i][j]) -> 88 data bits (imbe_d order).
    Returns the corrected-bit count over all codewords; *errs0 gets c0's (it seeds the scrambler). */
 int imbe_ecc(char fr[8][23], char d[88], int *errs0)
@@ -41,7 +65,7 @@ int imbe_ecc(char fr[8][23], char d[88], int *errs0)
         for (j = 22; j > 10; j--) d[k++] = out[j];
     }
     for (i = 4; i < 7; i++) {
-        errs += mbe_hamming1511(fr[i], out);
+        errs += imbe_hamming1511(fr[i], out);
         for (j = 14; j >= 4; j--) d[k++] = out[j];
     }
     for (j = 6; j >= 0; j--) d[k++] = fr[7][j];

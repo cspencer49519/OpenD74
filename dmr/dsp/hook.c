@@ -2186,12 +2186,15 @@ COLD static void tx_common(int16_t *out, int dv)
                     tx_kind = 4;
                     if (!m17_tx_setup()) tx_on = 0;                /* no MY callsign / encoder: stay D-STAR */
 #ifdef DMR_XCODE
-                } else if ((txcfg.mode & 0xFF) == 5) {             /* UR "P25nnn": P25 group call, src = DMR ID */
+                } else if ((txcfg.mode & 0xFF) == 5) {             /* UR "P25nnn" / "Unnn": P25 group / unit call, src = DMR ID */
                     int k;
                     tx_kind = 5;
                     for (k = 0; k < (int)sizeof ptx; k++) ((char *)&ptx)[k] = 0;
-                    ptx.src = txcfg.src & 0xFFFFFF; ptx.dst = txcfg.dst & 0xFFFF;
-                    ptx.nac = P25_TX_NAC_DEFAULT;                  /* the mode word's bits 8.. carry DMR fields */
+                    ptx.src = txcfg.src & 0xFFFFFF;
+                    ptx.unit = (txcfg.mode >> 20) & 1;             /* UR "U<id>": unit-to-unit call */
+                    ptx.dst = txcfg.dst & (ptx.unit ? 0xFFFFFF : 0xFFFF);
+                    ptx.nac = (txcfg.mode & (1u << 21)) ? (txcfg.mode >> 8) & 0xFFF   /* menu 998 (ARM) */
+                                                        : P25_TX_NAC_DEFAULT;
                     ptx.n_pre = TX_P25_NPRE; ptx.n_term = TX_P25_NTERM;
                     ptx.voice = p25_tx_voice;
                     if (!ptx.src) tx_on = 0;                       /* no DMR ID set: stay D-STAR */
@@ -2351,6 +2354,16 @@ COLD static void tx_common(int16_t *out, int dv)
                 else if (tx_cur_finished() || tx_blocks - tx_rel >= hmax) {   /* last terminator fully sent */
                     *rel = 1; tx_rel_back = tx_blocks;
                 }
+            }
+            /* Flag handed back: the stock generator sends its EOT at the end of a voice frame only once its slow
+               data is through too (CF 0x118280CF = payload, e.g. GPS, still going; D0 0x118280D0 = first TX-message
+               superframe), which held a walk drop 0.44 s after key-up until ~1.7 s. Our renderer is on air, not
+               its slow data: clear both every block (each superframe wrap sets CF again) while the generator
+               (state byte 0x1182777C) is still in 1..6, so EOT follows the next voice frame
+               (research/dstar_eot.md). */
+            if (tx_rel_back && *rel == 1) {
+                uint8_t gs = *(volatile uint8_t *)0x1182777C;
+                if (gs >= 1 && gs <= 6) { rel[1] = 0; rel[2] = 0; }
             }
         }
 #else

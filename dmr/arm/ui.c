@@ -101,7 +101,8 @@ static void post_text(int type, const char *s)
 /* ---- UR-field mode selector ---- */
 typedef struct { int kind, flco, slot; uint32_t dst, dst2; } urmode_t;   /* kind 0 D-STAR, 1 DMR, 2 YSF, 3 NXDN (slot = RAN),
                                                                          4 M17 (dst/dst2 = destination text, 5 chars),
-                                                                         5 P25 (dst = talkgroup; TX: group call, src = DMR ID) */
+                                                                         5 P25 (dst = talkgroup, or unit ID with flco 1;
+                                                                           src = DMR ID) */
 
 static void parse_ur(uint32_t band, urmode_t *m)
 {
@@ -120,6 +121,12 @@ static void parse_ur(uint32_t band, urmode_t *m)
             if (i - 3 < 4) m->dst |= c << (8 * (i - 3)); else m->dst2 |= c << (8 * (i - 7));
         }
         m->kind = 4;
+        return;
+    }
+    if (n >= 2 && u[0] == 'U') {
+        /* P25 unit-to-unit call: "U" + 1..7 digits (a DMR ID); "U" + anything else stays D-STAR */
+        for (i = 1; i < n && u[i] >= '0' && u[i] <= '9'; i++, nd++) v = v * 10u + (uint32_t)(u[i] - '0');
+        if (i == n && v - 1u < 16777215u) { m->kind = 5; m->flco = 1; m->dst = v; }
         return;
     }
     if (n > 3 && u[0] == 'P' && u[1] == '2' && u[2] == '5') {
@@ -180,10 +187,15 @@ uint32_t dmr_my_id(void);                       /* menu.c: Configuration > Syste
 uint32_t nxdn_my_id(void);                      /* menu.c: Configuration > System > NXDN ID, 0 = not set */
 
 static uint32_t txcfg_seq;
+uint32_t p25_tx_nac(void);                      /* menu.c: menu 998 P25 NAC (fixed, or learned / 0x293) */
+void p25_nac_heard(uint32_t nac);               /* menu.c: Auto learns the NAC of received P25 calls */
+static uint32_t p25_nac_rx, p25_nac_band;      /* last received P25 NAC + 1 (0 = none) and its band; stored from the
+                                                   UI task, only for a band set up to transmit P25 (see ur_update) */
 uint32_t dmr_simplex(void);                                             /* trim.c */
 static void publish_txcfg(const urmode_t *m)
 {
     uint32_t mode = m->kind == 3 ? 3u | (uint32_t)m->flco << 8 | (uint32_t)m->slot << 24        /* NXDN: RAN */
+                  : m->kind == 5 ? 5u | p25_tx_nac() << 8 | (uint32_t)m->flco << 20 | 1u << 21  /* P25: NAC, unit call */
                                  : (uint32_t)m->kind | (uint32_t)m->flco << 8 | (uint32_t)m->slot << 16 | 1u << 24;   /* CC 1 */
     uint32_t c[3];
     const volatile uint8_t *my = MY_CALL(MY_SEL < 6 ? MY_SEL : 0);
@@ -299,7 +311,7 @@ static void post_ur(int sel, const urmode_t *m)
         } else p = put_s(p, d);
         *p = 0;
     } else if (m->kind == 5) {
-        p = put_s(p, "P25 TG"); p = put_dec(p, m->dst);
+        p = put_s(p, m->flco ? "P25 U" : "P25 TG"); p = put_dec(p, m->dst);
         *p = 0;
     } else if (m->kind == 2) {
         p = put_s(p, "YSF ");
@@ -329,6 +341,15 @@ static void ur_update(uint16_t bits)
     urmode_t m;
     int sel = DISP_SEL & 1;
     parse_ur((uint32_t)sel, &m);
+    if (p25_nac_rx) {
+        /* menu 998 Auto learns only from a band in DV/DR mode whose UR is a P25 TX target (the hotspot or repeater
+           we talk to), not from P25 heard on an FM memory "P25..." (another system, other NAC) */
+        urmode_t pm;
+        uint8_t cls = BAND_CLASS(p25_nac_band);
+        parse_ur(p25_nac_band, &pm);
+        if ((cls == 2 || cls == 3) && pm.kind == 5) p25_nac_heard(p25_nac_rx - 1u);
+        p25_nac_rx = 0;
+    }
     publish_txcfg(&m);
     publish_rxcfg();
     trim_poll();
@@ -462,6 +483,7 @@ void ui_p25(const volatile uint8_t *d)
     dmr_src = ((uint32_t)d[0] << 16) | ((uint32_t)d[1] << 8) | d[2];
     dmr_dst = ((uint32_t)d[3] << 16) | ((uint32_t)d[4] << 8) | d[5];
     dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 1;
+    p25_nac_rx = 1u + ((((uint32_t)d[8] << 8) | d[9]) & 0xFFFu); p25_nac_band = d[7] & 1u;
     if (lh.live && (lh.ysf != 4 || lh.src != dmr_src || lh.dst != dmr_dst)) lh_end();
     if (!lh.live) lh_start(4, d[7] & 1, dmr_src, dmr_dst, dmr_pc, 0);
     sd_dmr_lookup(dmr_src, &call, &name);

@@ -1,6 +1,7 @@
 /* IMBE port check: dmr/vocoder/imbe.c (bit loops, cosine recurrence, inline scrambler) against a literal
    transcription of mbelib's algorithm (string/strtol bit reads, one cosf per DCT term, powf, the scrambler as
-   an array), both on the generated tables. Random frames.   ./imbe_test [N]   (exit 0 = all match) */
+   an array), both on the generated tables. Hamming(15,11) is imbe_hamming1511 on both sides: the port deliberately
+   replaces mbelib's decoder, whose syndrome table mis-corrects single errors (imbe_enc_test checks it). Random frames.   ./imbe_test [N]   (exit 0 = all match) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +28,7 @@ static int ref_ecc(char fr[8][23], char *d)
         if (i > 0) { memcpy(in, fr[i], 23); errs += mbe_golay2312(in, out); for (j = 22; j > 10; j--) *p++ = out[j]; }
         else for (j = 22; j > 10; j--) *p++ = fr[i][j];
     }
-    for (i = 4; i < 7; i++) { memcpy(in, fr[i], 15); errs += mbe_hamming1511(in, out); for (j = 14; j >= 4; j--) *p++ = out[j]; }
+    for (i = 4; i < 7; i++) { memcpy(in, fr[i], 15); errs += imbe_hamming1511(in, out); for (j = 14; j >= 4; j--) *p++ = out[j]; }
     for (j = 6; j >= 0; j--) *p++ = fr[7][j];
     return errs;
 }
