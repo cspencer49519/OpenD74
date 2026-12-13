@@ -15,7 +15,7 @@ TXCALLP ?=
 CFLAGS := -O3 -I../codec2 -ffast-math -mlong-calls -march=c674x -mlittle-endian -msdata=none \
           -ffreestanding -fno-common -Wall -Wno-unused-variable -Wno-unused-but-set-variable $(EXTRA)
 # -msdata=none is mandatory: B14 is the stock firmware's data-page pointer.
-OBJS   := entry.o hook.o dmr_rx.o dmr_tx.o ysf_rx.o ysf_tx.o golay24.o nxdn_rx.o nxdn_tx.o k5.o pocsag_rx.o m17.o m17_rx.o m17_tx.o voc.o mbelib.o ambe3600x2450.o ecc.o mini_libc.o
+OBJS   := entry.o hook.o dmr_rx.o dmr_tx.o ysf_rx.o ysf_tx.o golay24.o nxdn_rx.o nxdn_tx.o k5.o pocsag_rx.o m17.o m17_rx.o m17_tx.o voc.o mbelib.o ambe3600x2450.o ecc.o mini_libc.o p25_rx.o imbe.o
 
 # D-STAR -> AMBE+2 transcoder (GPL-2.0-or-later, mbelib-neo subset in ../vocoder/neo): XCODE=0 leaves it out.
 XCODE  ?= 1

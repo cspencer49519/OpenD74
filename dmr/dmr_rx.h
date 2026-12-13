@@ -13,7 +13,7 @@
 #define DMR_SPS        10            /* samples per symbol at 48 kHz */
 #define DMR_RB         2048          /* sample history ring (power of 2); max look-back ~1600 incl. decode deferral */
 #define DMR_MAXPEND    16
-#define DMR_MAXAUX     3             /* extra sync patterns (other 4800 sym/s modes: YSF, M17) */
+#define DMR_MAXAUX     3             /* extra sync patterns (other 4800 sym/s modes: YSF, M17, P25) */
 
 #define DMR_YAT(rx, tt) ((rx)->y[(uint32_t)(tt) & (DMR_RB - 1)])
 
@@ -81,6 +81,7 @@ typedef struct {
     float    aux_best[DMR_MAXAUX];
     uint32_t aux_t[DMR_MAXAUX];
     dmr_aux_cb aux_cb[DMR_MAXAUX];
+    uint8_t  aux_on[DMR_MAXAUX];     /* 0 = pattern not correlated (caller sets per channel mode) */
     void    *aux_ctx[DMR_MAXAUX];
     int      dmr_off;                /* 1 = DMR sync detection disabled (front end only) */
     /* CACH TACT of the burst whose sync was seen last (downlink only): tc = 1 -> that burst is TS2 */
@@ -103,7 +104,7 @@ typedef struct {
 void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void *ctx);
 void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n);
 void dmr_rx_restart(dmr_rx_t *rx);   /* after skipping input (idle band) */
-/* register an extra sync pattern (symbols +-3/+-1, oldest first, len <= 24); returns 0 on success */
+/* register an extra sync pattern (symbols +-3/+-1, oldest first, len <= 24); returns its index (aux_on[]), -1 on error */
 int  dmr_rx_add_sync(dmr_rx_t *rx, const signed char *sym, int len, float thr, dmr_aux_cb cb, void *ctx);
 
 #endif

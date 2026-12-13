@@ -5,7 +5,7 @@
 CC     ?= /usr/bin/clang
 CFLAGS := -O2 -Wall -Wno-unused-variable -Wno-unused-but-set-variable
 V      := ../vocoder
-VOC    := $(V)/voc.c $(V)/mbelib.c $(V)/ambe3600x2450.c $(V)/ecc.c $(V)/mini_libc.c
+VOC    := $(V)/voc.c $(V)/mbelib.c $(V)/ambe3600x2450.c $(V)/ecc.c $(V)/mini_libc.c $(V)/imbe.c
 MBE    := ../../ref/mbelib_src
 all: hook_sim voc_compare ambe_params dmr_tx_test ysf_tx_test
 C2HOST_SRC = $(addprefix ../codec2/,codec2.c quantise.c lsp.c interp.c phase.c sine.c nlp.c postfilter.c lpc.c kiss_fft.c \
@@ -16,7 +16,7 @@ c2host.stamp: $(C2HOST_SRC)
 	    -ffunction-sections -fdata-sections -c $$f -o c2host/$$(basename $$f .c).o || exit 1; done
 	touch $@
 hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
-          ../pocsag_rx.c ../m17_rx.c ../m17_tx.c ../m17.c $(VOC) c2host.stamp
+          ../pocsag_rx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -I../codec2 -o $@ $(filter %.c,$^) c2host/*.o -lm -Wl,-dead_strip
 ambe_params: ambe_params.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm

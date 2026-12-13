@@ -12,6 +12,7 @@
  * cmd 0x5A (DMR) payload: src[3] dst[3] (big-endian), flco, band, fid, dt, phase, 0
  * cmd 0x5B (YSF) payload: source callsign[10] (space padded), band, DG-ID
  * cmd 0x5D (NXDN) payload: src[2] dst[2] (big-endian), group, band, RAN, kind
+ * cmd 0x59 (P25) payload: src[3] dst[3] (big-endian), LCF, band, NAC[2]
  * cmd 0x5F (M17) payload: src[6] dst[6] (base-40 callsigns, big-endian), band, type[2], kind
  * cmd 0x5E (POCSAG page chunk, 16 B) see dmr/dsp/hook.c pg_send
  * cmd 0x5C (call ended) payload: band; erases our pop-up the way stock erases
@@ -265,6 +266,7 @@ void ui_end(void);
 void ui_nxdn(const volatile uint8_t *d);
 void ui_page(const volatile uint8_t *d);
 void ui_m17(const volatile uint8_t *d);
+void ui_p25(const volatile uint8_t *d);
 #endif
 
 void walk_msg(const volatile uint8_t *d);       /* walk.c */
@@ -298,6 +300,8 @@ uint64_t dmr_dsp_handler(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
         ui_page(DSP_MSG_DATA);
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x5Fu)
         ui_m17(DSP_MSG_DATA);
+    else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x59u)
+        ui_p25(DSP_MSG_DATA);
 #else
     if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x5Au)
         show_dmr(DSP_MSG_DATA);

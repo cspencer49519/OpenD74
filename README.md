@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Open-source digital voice modes for the Kenwood TH-D74</b><br>
-  DMR · YSF · NXDN · M17 · POCSAG, on the radio's own DSP, alongside stock FM, D-STAR and APRS
+  DMR · YSF · NXDN · M17 · P25 (RX) · POCSAG, on the radio's own DSP, alongside stock FM, D-STAR and APRS
 </p>
 
 <p align="center">
@@ -42,6 +42,7 @@ segments, and the radio keeps every stock feature.
 | YSF / System Fusion (V/D mode 2) | yes | yes (DG-ID) | AMBE+2 |
 | NXDN48 | yes | yes (talk group / unit call, RAN) | AMBE+2 |
 | M17 | yes | yes | Codec2 3200 |
+| P25 Phase 1 | yes, caller ID + talkgroup | not yet | IMBE |
 | POCSAG pager | yes, as APRS-style messages | no | – |
 | D-STAR, FM, APRS | stock | stock | stock |
 
@@ -136,6 +137,7 @@ from hotspot parrots. The one exception is marked.
   A path that is fine for D-STAR, and for the DMR wake-up, can still lose DMR, YSF and NXDN voice. This happened
   in testing: the hotspot was behind a metal wall about 25 ft away. Move closer, or improve the antenna
   separation, before debugging anything else.
+- **P25 is receive-only for now.** Transmit needs an IMBE encoder, which is not written yet.
 - **Only one voice call at a time.** During an M17 call, DMR/YSF/NXDN voice on the other band is detected but not
   decoded until the call ends.
 - **The DSP is close to its limits.** CPU and memory are nearly full (see `research/ROADMAP.md` §5).
@@ -152,7 +154,8 @@ from hotspot parrots. The one exception is marked.
 * **No Kenwood firmware is included or distributed.** You need the official TH-D74 V1.11 updater. The build extracts
   the stock segments from it and patches them locally. The resulting images contain Kenwood's code: do not
   redistribute them.
-* **Codec patents:** AMBE+2 voice is decoded and encoded with open-source code (mbelib, mbelib-neo). Some
+* **Codec patents:** AMBE+2 voice is decoded and encoded with open-source code (mbelib, mbelib-neo), and P25's IMBE
+  voice is decoded with code derived from mbelib. Some
   jurisdictions may still have active patents on it (mbelib-neo's documentation names US 8,359,197). Check what
   applies to you.
 * Not affiliated with Kenwood / JVCKENWOOD, DVSI, or any network named here.
@@ -163,8 +166,8 @@ The TH-D74 has an ARM9 application processor and a TI C674x DSP. The DSP demodul
 audio, and its firmware image (flash segment `DATA_00E0`) is loaded at boot without a signature check.
 
 **DSP patch (`dmr/dsp`).** It hooks the DSP's 0.5 ms audio loop. On receive, it runs a shared 4FSK front end on the
-FM discriminator of both bands: DMR, YSF and M17 at 4800 sym/s, NXDN at 2400 sym/s, POCSAG at 1200 bit/s. Decoded
-voice (AMBE+2 or Codec2) is mixed into the speaker path. On transmit in DV mode, it replaces the GMSK modulator
+FM discriminator of both bands: DMR, YSF, M17 and P25 at 4800 sym/s, NXDN at 2400 sym/s, POCSAG at 1200 bit/s. Decoded
+voice (AMBE+2, IMBE or Codec2) is mixed into the speaker path. On transmit in DV mode, it replaces the GMSK modulator
 input with 4FSK baseband. The source is the microphone, encoded through the stock D-STAR AMBE encoder and
 transcoded to AMBE+2 for DMR/YSF/NXDN, or through Codec2 for M17.
 
@@ -186,9 +189,9 @@ decompiles are in `re/`.
 
 | Channel | Listens for |
 |---|---|
-| DV / DR mode, UR = a mode target (below) | that mode only (DMR, YSF, NXDN or M17) |
+| DV / DR mode, UR = a mode target (below) | that mode only (DMR, YSF, NXDN, M17 or P25) |
 | DV / DR mode, any other UR | D-STAR (stock) |
-| FM memory channel named `DMR…`, `YSF…`, `NXDN…` or `M17…` | that mode only |
+| FM memory channel named `DMR…`, `YSF…`, `NXDN…`, `M17…` or `P25…` | that mode only |
 | any other FM channel or VFO | FM + POCSAG pages |
 
 Memory names are matched by prefix, ignoring case: `DMR HS`, `m17 local` and so on. On a digital-only channel the
@@ -206,6 +209,7 @@ shared hotspot frequency from coming through as noise.
 | `NX202`, `NX202/5` | NXDN talk group 202 (RAN 1 by default, here 5) |
 | `NXPC41280` | NXDN unit call |
 | `M17ECHO`, `M17672E` | M17 to the gateway echo / reflector M17-672 E. A bare `M17` never transmits. |
+| `P2510` | receive P25 talkgroup 10 (shown as `P25 TG10`). P25 is receive-only: PTT here sends ordinary D-STAR. |
 | anything else | D-STAR (stock) |
 
 The UR line then shows the target, for example `DMR TG91 TS2` or a talkgroup name from the SD card. Set your IDs
@@ -229,10 +233,17 @@ radio chips, like the MMDVM Dual Hat) or a repeater answers every time. A **simp
 while it receives, so the walk can't hear it: set 997 to **Simplex**. The D74 then sends one long blind wake-up
 and the call in a single transmission, as earlier versions did.
 
-The beeps follow the radio's beep settings (Menu → Configuration → Audio: Beep, Beep Volume). The display stays
-lit for the whole digital transmission.
+**To hear the talk-permit and deny beeps, turn the radio's beeps on:** menu **914 Beep** = On, and set
+menu **915 Beep Volume** high enough to hear (level 1 is easy to miss). With Beep off the walk still works, but
+silently: wait for the TX indicator before you talk. The display stays lit for the whole digital transmission.
 
 For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 echo) rather than live talkgroups.
+
+**P25 (receive only).** Set UR to `P25` plus a talkgroup number, such as `P2510`, or name an FM memory channel `P25…`.
+The radio then decodes P25 Phase 1 voice from any NAC, and shows the caller (P25 IDs on the hotspot networks are DMR
+IDs, so names come from `USERS.DB`) and the talkgroup. Encrypted calls are detected and stay muted. `P25…` UR calls
+take precedence over the DMR private-call form `P…`: to make a DMR private call to an ID that starts with 25,
+write it as `PC25…`.
 
 ### SD card (optional)
 
@@ -247,6 +258,8 @@ Tested with an MMDVM duplex hotspot.
 - **DMR:** tested on a duplex hotspot (BrandMeister). Simplex hotspots are untested.
 - **NXDN:** needs a matching RAN.
 - **M17:** needs an M17-capable stack, because upstream MMDVMHost dropped M17. Examples: WPSD, or an M17 gateway.
+- **P25:** enable P25 in the hotspot (Pi-Star: P25 Mode + P25 Network). The radio decodes any NAC. The gateway's
+  parrot is talkgroup 10.
 - **POCSAG:** pages come from DAPNET through the hotspot, usually on 439.9875 MHz.
 
 ## Build
@@ -305,7 +318,7 @@ OpenD74 is **two firmware images, and you must flash both**:
 
 | Image | Built as | Radio flash segment | What it contains |
 |---|---|---|---|
-| **DSP** | `build/opend74_dsp.bin` | `DATA_00E0` | demodulators, modulators and vocoders: DMR, YSF, NXDN, M17, POCSAG |
+| **DSP** | `build/opend74_dsp.bin` | `DATA_00E0` | demodulators, modulators and vocoders: DMR, YSF, NXDN, M17, P25 RX, POCSAG |
 | **ARM** | `build/opend74_fw.bin` | `FIRMWARE` | the user interface: caller ID, UR targets, receive modes, menus, SD services, logo, version |
 
 The two work as a pair. With only the DSP flashed, the radio has no way to choose a mode or show a call. With only
@@ -377,10 +390,10 @@ Notes:
 ```
 Makefile                 top-level build / flash (tested settings)
 dmr/                     receivers / transmitters (freestanding C, host + DSP):
-                         dmr_*, ysf_*, nxdn_*, m17*, pocsag_rx, golay24, k5 (Viterbi)
+                         dmr_*, ysf_*, nxdn_*, m17*, p25_rx, pocsag_rx, golay24, k5 (Viterbi)
   dsp/                   DSP hook (hook.c), entry, linker script, image build
   arm/                   ARM patch: caller ID, UI, menus, SD services, logo
-  vocoder/               AMBE+2: mbelib (ISC), mbelib-neo subset (GPL-2.0+), D-STAR -> AMBE+2 transcoder
+  vocoder/               AMBE+2 and IMBE: mbelib (ISC), mbelib-neo subset (GPL-2.0+), D-STAR -> AMBE+2 transcoder
   codec2/                Codec2 3200 subset (LGPL-2.1) + staged decoder/encoder for the DSP
   test/                  host tests (some need reference clones under ref/, see dmr/test/Makefile)
 tools/                   flasher, firmware container, CAT / debug clients, patchers, analysis helpers

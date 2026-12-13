@@ -61,7 +61,7 @@ static int slice(float v)
 static int sym2dibit(int s) { return s == 3 ? 1 : s == 1 ? 0 : s == -1 ? 2 : 3; }
 
 /* least squares y = g*s + c over n points; returns residual sum of squares */
-static float ls_fit(const float *yv, const float *s, int n, float *g, float *c)
+RX_COLD static float ls_fit(const float *yv, const float *s, int n, float *g, float *c)   /* per burst: DDR (L2 is full) */
 {
     float sy = 0, ss = 0, s1 = 0, y1 = 0, r = 0;
     int i;
@@ -379,8 +379,9 @@ RX_COLD int dmr_rx_add_sync(dmr_rx_t *rx, const signed char *sym, int len, float
     rx->aux_ilen[a] = 1.0f / (float)len;
     rx->aux_trk[a] = 0;
     rx->aux_cb[a] = cb; rx->aux_ctx[a] = ctx;
+    rx->aux_on[a] = 1;
     rx->n_aux = a + 1;
-    return 0;
+    return a;
 }
 
 RX_COLD void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void *ctx)
@@ -463,6 +464,7 @@ void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n)
                window mean drops out of the cross term; window sums from the running totals) */
             for (a = 0; a < rx->n_aux; a++) {
                 const float *ps = rx->aux_sym[a];
+                if (!rx->aux_on[a]) continue;         /* not wanted on this band's channel (window sums kept) */
                 float ca, c0 = 0, c1 = 0, sa = (float)rx->ph_s[ph][1 + a], qa = (float)rx->ph_q[ph][1 + a], ea;
                 int h = rx->aux_head[a];
                 for (k = h; k + 1 < 24; k += 2) { c0 += ps[k] * r[k]; c1 += ps[k + 1] * r[k + 1]; }

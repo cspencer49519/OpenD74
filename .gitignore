@@ -68,6 +68,10 @@ dmr/test/c2_ref
 dmr/test/c2s_test
 dmr/test/c2s_test_dsp
 dmr/test/c2host.stamp
+dmr/test/p25_test
+dmr/test/imbe_test
+dmr/test/hook_sim_asan
+dmr/test/*.dSYM/
 dmr/test/c2host/
 dmr/test/c2dsp/
 # ---- DSP build intermediates (header dependency files, partial-link object dirs)

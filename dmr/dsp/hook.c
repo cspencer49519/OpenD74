@@ -45,6 +45,7 @@
 #include "../pocsag_rx.h"
 #include "../m17_rx.h"
 #include "../m17_tx.h"
+#include "../p25_rx.h"
 #ifndef NO_M17
 #include "../codec2/c2s.h"
 #endif
@@ -55,6 +56,7 @@
 
 #ifdef HOST
 #define DDRBSS
+#define HISTACK
 #define COLD
 #define SMALL
 static uint32_t read_tsc(void) { static uint32_t t; return t += 1000; }
@@ -64,6 +66,7 @@ void dmr_test_channels(int32_t *a, int32_t *b) { host_ch[0] = a; host_ch[1] = b;
 #define CHAN(b) (host_ch[b])
 #else
 #define DDRBSS __attribute__((section(".ddrbss")))
+#define HISTACK __attribute__((section(".histack"), aligned(8)))   /* link.ld HIFREE: not loaded, not zeroed */
 #define COLD   __attribute__((section(".ddrtext"), noinline))
 #define SMALL  __attribute__((optimize("Os")))   /* rarely-run code: size over speed (DDR is full) */
 static uint32_t read_tsc(void) { uint32_t v; __asm__ volatile ("mvc .s2 TSCL, %0" : "=b"(v)); return v; }
@@ -88,7 +91,7 @@ COLD void *memcpy(void *d, const void *s, unsigned n) { unsigned char *p = d; co
 #define BURST_OK_ERR 0.30f         /* max mean squared slicing error for a voice burst to claim the vocoder */
 #endif
 
-uint32_t dmr_stack[STACK_WORDS] DDRBSS
+uint32_t dmr_stack[STACK_WORDS] HISTACK
 #ifndef HOST
     __attribute__((aligned(8)))
 #endif
@@ -137,6 +140,11 @@ static nxdn_rx_t *const nxs[2] = { &nxA, &nxB };
 /* M17 per band on the 4800 sym/s front end (third extra sync pattern); Codec2 voice through the staged decoder */
 static m17_rx_t m17A DDRBSS, m17B DDRBSS;
 static m17_rx_t *const m17s[2] = { &m17A, &m17B };
+
+/* P25 Phase 1 per band on the 4800 sym/s front end (third extra sync pattern); IMBE voice through the vocoder */
+static p25_rx_t p25A DDRBSS, p25B DDRBSS;
+static p25_rx_t *const p25s[2] = { &p25A, &p25B };
+static int aux_ysf = -1, aux_m17 = -1;     /* front-end extra-pattern slots (p25s[b]->aux for P25) */
 #ifndef NO_M17
 static c2s_t *c2d;
 #endif
@@ -190,10 +198,11 @@ COLD SMALL static void dbgctl_read(void)
 
 /* Per-band receive mode, published by the ARM at RXCFG_ADDR = {magic "RXMD", mode A, mode B} (user's rule,
    2026-12-11: a channel monitors only what it is set for). Band A in DV: from the UR field; FM / analog channels:
-   from the memory name prefix ("DMR", "YSF", "NXDN", "M17"), else FM + pager. No block (older ARM) = RXM_AUTO. */
+   from the memory name prefix ("DMR", "YSF", "NXDN", "M17", "P25"), else FM + pager. No block (older ARM) = RXM_AUTO. */
 #define RXCFG_ADDR  0x80001FC0u
 #define RXCFG_MAGIC 0x444D5852u           /* "RXMD" */
-enum { RXM_AUTO = 0, RXM_DMR, RXM_YSF, RXM_NXDN, RXM_M17, RXM_DSTAR, RXM_FM, RXM_N };
+enum { RXM_AUTO = 0, RXM_DMR, RXM_YSF, RXM_NXDN, RXM_M17, RXM_DSTAR, RXM_FM, RXM_P25, RXM_N };
+#define RXM_DIGITAL(m) (((m) >= RXM_DMR && (m) <= RXM_M17) || (m) == RXM_P25)   /* our decoders own the audio */
 static uint8_t rxm[2];                    /* current mode per band */
 static volatile int dstar_ok = 1;         /* stock D-STAR receiver runs on band A (read by dstar_dec_a) */
 static uint32_t n_dstar_run, n_dstar_skip, n_rxm_change;
@@ -202,7 +211,8 @@ static uint32_t n_dstar_run, n_dstar_skip, n_rxm_change;
 #define WANT_NXDN(b) (rxm[b] == RXM_AUTO || rxm[b] == RXM_NXDN)
 #define WANT_M17(b)  (rxm[b] == RXM_AUTO || rxm[b] == RXM_M17)
 #define WANT_PG(b)   (rxm[b] == RXM_AUTO || rxm[b] == RXM_FM)
-#define WANT_FE(b)   (WANT_DMR(b) || WANT_YSF(b) || WANT_M17(b))   /* the shared 4800 sym/s front end */
+#define WANT_P25(b)  (rxm[b] == RXM_AUTO || rxm[b] == RXM_P25)
+#define WANT_FE(b)   (WANT_DMR(b) || WANT_YSF(b) || WANT_M17(b) || WANT_P25(b))   /* the shared 4800 sym/s front end */
 COLD static void band_restart(int b);
 COLD static void walk_tick(void);                /* walk the repeater (below) */
 #define FOFS_ADDR  0x80001FD0u
@@ -235,7 +245,12 @@ COLD static void fofs_publish(void)                 /* (Os and O2: internal comp
     int b;
     for (b = 0; b < 2; b++) {
         dmr_rx_t *r = rxs[b];
+#ifdef HOST
+        static uint32_t host_fofs[8];               /* the simulator has no shared RAM */
+        volatile uint32_t *m = host_fofs;
+#else
         volatile uint32_t *m = (volatile uint32_t *)FOFS_ADDR;
+#endif
         float k = 648.0f / (r->fofs_g > 0 ? r->fofs_g : FOFS_G_NOM);
         if (r->fofs_n && r->fofs_n < 16 && r->fofs_n == fofs_prev_n[b]) {
             r->fofs_sum = 0; r->fofs_n = 0;             /* a call's last few fits, no more coming: drop them */
@@ -303,7 +318,7 @@ COLD SMALL static void rxmode_read(void)
 #endif
     for (b = 0; b < 2; b++)
         if (nm[b] != rxm[b]) { rxm[b] = nm[b]; band_restart(b); n_rxm_change++; }
-    dstar_ok = !(rxm[0] >= RXM_DMR && rxm[0] <= RXM_M17);   /* band A on a DMR/YSF/NXDN/M17 channel: no D-STAR */
+    dstar_ok = !RXM_DIGITAL(rxm[0]);           /* band A on a DMR/YSF/NXDN/M17/P25 channel: no D-STAR */
     fofs_publish();
 }
 
@@ -373,15 +388,22 @@ COLD static int m17_call_update(void)
 /* restart all receivers of a band (after idle skipping) */
 COLD SMALL static void band_restart(int b)
 {
-    dmr_rx_restart(rxs[b]); ysf_rx_restart(ysfs[b]); m17_rx_restart(m17s[b]); nxdn_rx_restart(nxs[b]);
-    pocsag_rx_restart(pgs[b]); skipping[b] = 0; fofs_rst_t[b] = rxs[b]->t;
+    dmr_rx_t *r = rxs[b];
+    dmr_rx_restart(r); ysf_rx_restart(ysfs[b]); m17_rx_restart(m17s[b]); nxdn_rx_restart(nxs[b]);
+    p25_rx_restart(p25s[b]);
+    pocsag_rx_restart(pgs[b]); skipping[b] = 0; fofs_rst_t[b] = r->t;
+    /* correlate only the sync patterns this channel wants (each costs ~24 MACs per sample) */
+    if (aux_ysf >= 0) r->aux_on[aux_ysf] = (uint8_t)WANT_YSF(b);
+    if (aux_m17 >= 0) r->aux_on[aux_m17] = (uint8_t)WANT_M17(b);
+    if (p25s[b]->aux >= 0) r->aux_on[p25s[b]->aux] = (uint8_t)WANT_P25(b);
 }
 
 /* good syncs / headers seen on a band, all modes (presence detection) */
 COLD static uint32_t band_syncs(int b)
 {
     const dmr_rx_t *r = rxs[b];
-    return r->n_sync_voice + r->n_sync_data + ysfs[b]->n_fich_ok + nxs[b]->n_sacch_ok + m17s[b]->n_lich_ok + m17s[b]->n_lsf_ok;
+    return r->n_sync_voice + r->n_sync_data + ysfs[b]->n_fich_ok + nxs[b]->n_sacch_ok + m17s[b]->n_lich_ok + m17s[b]->n_lsf_ok
+         + p25s[b]->n_nid_ok;
 }
 
 static int nxdn_band(int b, int may_decode)        /* NXDN front end + one decode stage; 1 = a stage ran */
@@ -845,6 +867,38 @@ COLD static int c2_speaker(int busy)
 #endif
 }
 
+/* P25: IMBE frames (88 data bits after FEC); same vocoder ownership rule as YSF */
+COLD static void on_p25_voice(void *ctx, const char d[88], int errs)
+{
+    int band = (int)(intptr_t)ctx;
+    if (owner < 0) {
+        if (errs > 5) return;
+        owner = band;
+    }
+    if (band != owner) return;
+    last_frame[band] = blocks;
+    voc_push_imbe(d, errs);
+}
+
+/* P25 Link Control -> ARM display (cmd 0x59: src[3] dst[3] (big-endian), LCF, band, NAC[2]) */
+COLD static void on_p25_call(void *ctx, int kind, int lcf, uint32_t src, uint32_t dst, int nac)
+{
+    int band = (int)(intptr_t)ctx, i;
+    if (kind == 2) { ann_last_block = blocks; return; }
+    if (ann_cmd != 0x59 || src != ann_src || dst != ann_dst || (blocks - ann_last_block) > ANN_NEW_CALL_GAP) {
+        for (i = 0; i < 12; i++) ann_payload[i] = 0;
+        ann_payload[0] = (uint8_t)(src >> 16); ann_payload[1] = (uint8_t)(src >> 8); ann_payload[2] = (uint8_t)src;
+        ann_payload[3] = (uint8_t)(dst >> 16); ann_payload[4] = (uint8_t)(dst >> 8); ann_payload[5] = (uint8_t)dst;
+        ann_payload[6] = (uint8_t)lcf; ann_payload[7] = (uint8_t)band;
+        ann_payload[8] = (uint8_t)(nac >> 8); ann_payload[9] = (uint8_t)nac;
+        ann_cmd = 0x59;
+        ann_src = src; ann_dst = dst;
+        ann_band = band; ann_tick = blocks;
+        ann_pending = 1;
+    }
+    ann_last_block = blocks;
+}
+
 /* M17: Codec2 3200 frames to the staged decoder; the vocoder-ownership rule picks the band */
 COLD static void on_m17_voice(void *ctx, const uint8_t c2[8])
 {
@@ -943,10 +997,12 @@ COLD SMALL static void init_all(void)
     dmr_rx_init(&rxB, on_voice, on_event, (void *)(intptr_t)1);
     rxA.tsc = read_tsc; rxB.tsc = read_tsc;
     rxA.lc_cb = on_lc; rxB.lc_cb = on_lc;
-    ysf_rx_init(&ysfA, &rxA, on_ysf_voice, on_ysf_call, (void *)(intptr_t)0);
+    aux_ysf = ysf_rx_init(&ysfA, &rxA, on_ysf_voice, on_ysf_call, (void *)(intptr_t)0);
     ysf_rx_init(&ysfB, &rxB, on_ysf_voice, on_ysf_call, (void *)(intptr_t)1);
-    m17_rx_init(&m17A, &rxA, on_m17_voice, on_m17_call, (void *)(intptr_t)0);
+    aux_m17 = m17_rx_init(&m17A, &rxA, on_m17_voice, on_m17_call, (void *)(intptr_t)0);
     m17_rx_init(&m17B, &rxB, on_m17_voice, on_m17_call, (void *)(intptr_t)1);
+    p25_rx_init(&p25A, &rxA, on_p25_voice, on_p25_call, (void *)(intptr_t)0);
+    p25_rx_init(&p25B, &rxB, on_p25_voice, on_p25_call, (void *)(intptr_t)1);
     m17A.tsc = read_tsc; m17B.tsc = read_tsc;
 #ifndef NO_M17
     c2d = c2s_create();
@@ -1044,7 +1100,7 @@ COLD static void mute_update(void *frame_struct)
     int dig_on = 0, other_on = 0, m, b;
     for (b = 0; b < 2; b++) {
         if (idle_run[b] >= IDLE_BLOCKS) continue;                    /* squelched */
-        if (rxm[b] >= RXM_DMR && rxm[b] <= RXM_M17) dig_on = 1; else other_on = 1;
+        if (RXM_DIGITAL(rxm[b])) dig_on = 1; else other_on = 1;
     }
     m = dig_on && !other_on;
     if (m && !spk_mute) n_mute_on++;
@@ -1106,7 +1162,7 @@ void dmr_txpack(void *frame_struct, int pingpong)
    The receiver also runs for the static object 0x11823C38; only band A's object 0x11821170 is gated. Skipping
    just the decoder keeps the demodulator and the AF path alive (our decoded voice is scaled to that AF). */
 typedef int (*dstar_dec_t)(void *, void *, void *, void *, void *);
-int dstar_dec_a(void *st, void *out, void *p28, void *p32, void *tmp)
+int dstar_dec_a(void *st, void *out, void *p28, void *p32, void *tmp)   /* CALLP target from stock code: must stay in L2 */
 {
     if (dstar_ok || (uintptr_t)st != 0x11821170u + 4760u) {
         n_dstar_run++;
@@ -1183,6 +1239,10 @@ int16_t *dmr_process(void *ring, int16_t *src)
             if (WANT_YSF(b)) {
                 ysf_rx_block(ysfs[b]);
                 if (!busy && !r->busy && m17b < 0 && ysf_rx_service(ysfs[b])) r->busy = 1;
+            }
+            if (WANT_P25(b)) {
+                p25_rx_block(p25s[b]);
+                if (!busy && !r->busy && m17b < 0 && p25_rx_service(p25s[b])) r->busy = 1;
             }
             tn = read_tsc(); cp_blk[1] += tn - tc; tc = tn;
             if (m17_on && WANT_M17(b) && m17_band(b, !busy && !r->busy && (m17b < 0 || m17b == b))) r->busy = 1;
@@ -1572,7 +1632,7 @@ COLD SMALL static void tx_align(void)
         own_end_ms = ms; own_ok = 1;
     }
 }
-uint32_t dmr_txstack[4096] DDRBSS   /* 16 KB: the transcoder keeps ~1.5 KB model structs on the stack */
+uint32_t dmr_txstack[4096] HISTACK  /* 16 KB: the transcoder keeps ~1.5 KB model structs on the stack */
 #ifndef HOST
     __attribute__((aligned(8)))
 #endif

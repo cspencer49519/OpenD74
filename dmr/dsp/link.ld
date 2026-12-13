@@ -1,11 +1,16 @@
 /* TH-D74 DSP patch layout.
  *  L2FREE  0x11834000-0x1183FFFF : verified unused L2 SRAM (fast)  -> RX, hook, entry, synth render, osc banks, libgcc
- *  DDRFREE 0xC2026000-0xC209FFDF : unused tail of the DSP image window (loaded at boot) -> mbelib decode, tables, stack
+ *  DDRFREE 0xC2026000-0xC209FFDF : unused tail of the DSP image window (loaded at boot) -> mbelib decode, tables
+ *  HIFREE  0xC20B8000-0xC20BFFFF : DDR above the image window, never written by stock code (2026-12-13: the whole
+ *          0xC20A0000-0xC20C7FFF still held its power-up content after hours of use, no stock pointers into
+ *          0xC20A0000-0xC20BFFFF in the ARM or DSP image) -> the two stacks only (no load, no zeroing needed).
+ *          0xC20A0000-0xC20B7FFF is left untouched as a canary (compare with a dump to re-check). 
  * Cross-region calls use -mlong-calls. */
 MEMORY
 {
   L2FREE  (rwx) : ORIGIN = 0x11834000, LENGTH = 0xC000
   DDRFREE (rwx) : ORIGIN = 0xC2026000, LENGTH = 0x79FE0
+  HIFREE  (rw)  : ORIGIN = 0xC20B8000, LENGTH = 0x8000
 }
 ENTRY(dmr_hook)
 orig_feeder = 0x11815420;
@@ -19,7 +24,7 @@ SECTIONS
     *mini_libc.o(.text .text.m_sincosf .text.m_sinf .text.m_cosf)
     /* m_powf / m_logf / m_expf / m_sqrtf / m_fabsf / m_rand: per voice frame (not per block) -> DDR */
   } > L2FREE
-  .l2rodata : { *hook.o(.rodata .rodata.* .const*) *dmr_rx.o(.rodata .rodata.* .const*) } > L2FREE
+  .l2rodata : { *dmr_rx.o(.rodata .rodata.* .const*) } > L2FREE     /* hook.o's constants: DDR (L2 is full) */
   .l2data   : { } > L2FREE
   /* data placement (L2 vs DDR) measured to make no difference (2026-12-11); L2 is kept for per-block code */
   .l2bss (NOLOAD) : { *entry.o(.bss) *(.l2bss) } > L2FREE
@@ -30,6 +35,7 @@ SECTIONS
   .ddrdata   : { *(.data .data.* .neardata .neardata.* .fardata .fardata.*) } > DDRFREE
   .ddrbss (NOLOAD) : { *(.ddrbss) *(.bss .bss.* .far .far.* COMMON) } > DDRFREE
   __ddr_end = .;
+  .histack (NOLOAD) : { *(.histack) } > HIFREE
   dmr_stack_top = dmr_stack + 0x4000;
   dmr_txstack_top = dmr_txstack + 0x4000;
   /DISCARD/ : { *(.comment) *(.c6xabi.attributes) *(.note*) }

@@ -17,6 +17,7 @@
  */
 #include "mini_libc.h"
 #include "mbelib.h"
+#include "imbe.h"
 #include "voc.h"
 
 extern const float Ws[321];
@@ -55,6 +56,7 @@ static mbe_parms cur L2DATA;              /* touched heavily every frame */
 static mbe_parms prev, prev_enh;          /* per frame only: DDR, L2 is full (placement measured not to matter) */
 static char q[QLEN][4][24];
 static signed char q_raw[QLEN];          /* >= 0: entry holds 49 decoded parameter bits + this error count */
+static uint8_t q_imbe[QLEN];             /* 1: entry holds 88 IMBE (P25) data bits */
 static int q_head, q_tail;
 static int frame_pos = N, playing;
 static float fifo[FIFO];
@@ -64,7 +66,8 @@ static float last_out;
 /* preparation state of the next frame */
 enum { P_IDLE, P_DEC2, P_DEC3, P_SETUP, P_READY };
 static int pstate, p_l, p_maxl, p_errs2;
-static char p_ambe_d[49];
+static char p_ambe_d[88];                 /* 49 AMBE+2 or 88 IMBE bits */
+static int p_imbe;
 static float p_cw0, p_pw0, np_s, np_s2, nc_s, nc_s2;
 
 voc_stats_t voc_stats;
@@ -89,7 +92,7 @@ void voc_push_frame(char fr[4][24])
     voc_stats.frames_in++;
     if (nt == q_head) return;
     for (i = 0; i < 96; i++) ((char *)q[q_tail])[i] = ((char *)fr)[i];
-    q_raw[q_tail] = -1;
+    q_raw[q_tail] = -1; q_imbe[q_tail] = 0;
     q_tail = nt;
 }
 
@@ -102,7 +105,19 @@ void voc_push_params(const char d[49], int errs)
     if (nt == q_head) return;
     if (!playing && q_head == q_tail && start_hold == 0) start_hold = START_HOLD_PARAMS;
     for (i = 0; i < 49; i++) ((char *)q[q_tail])[i] = d[i];
-    q_raw[q_tail] = (signed char)(errs > 100 ? 100 : errs);
+    q_raw[q_tail] = (signed char)(errs > 100 ? 100 : errs); q_imbe[q_tail] = 0;
+    q_tail = nt;
+}
+
+/* IMBE 7200x4400 data bits (P25 Phase 1, after imbe_ecc): errs > 5 repeats the last frame (mbelib) */
+void voc_push_imbe(const char d[88], int errs)
+{
+    int nt = (q_tail + 1) % QLEN, i;
+    voc_stats.frames_in++;
+    if (nt == q_head) return;
+    if (!playing && q_head == q_tail && start_hold == 0) start_hold = START_HOLD_PARAMS;
+    for (i = 0; i < 88; i++) ((char *)q[q_tail])[i] = d[i];
+    q_raw[q_tail] = (signed char)(errs > 100 ? 100 : errs); q_imbe[q_tail] = 1;
     q_tail = nt;
 }
 
@@ -126,9 +141,10 @@ static uint32_t tsc(void) { return voc_tsc ? voc_tsc() : 0; }
 static void stage_dec1(void)
 {
     char (*fr)[24] = q[q_head];
+    p_imbe = q_imbe[q_head];
     if (q_raw[q_head] >= 0) {
-        int i;
-        for (i = 0; i < 49; i++) p_ambe_d[i] = ((char *)fr)[i];
+        int i, n = p_imbe ? 88 : 49;
+        for (i = 0; i < n; i++) p_ambe_d[i] = ((char *)fr)[i];
         p_errs2 = q_raw[q_head];
     } else {
         int errs = mbe_eccAmbe3600x2450C0(fr);
@@ -144,10 +160,18 @@ static void stage_dec1(void)
 static void stage_dec2(void)
 {
     bank_t *b = &bank[1 - rb];
-    int bad = mbe_decodeAmbe2450Parms(p_ambe_d, &cur, &prev);
-    if (bad == 2 || bad == 3) cur.repeat = 0;
-    else if (p_errs2 > 3) { mbe_useLastMbeParms(&cur, &prev); cur.repeat++; }
-    else cur.repeat = 0;
+    int bad;
+    if (p_imbe) {                                       /* mbe_processImbe4400Dataf */
+        bad = imbe_decode_parms(p_ambe_d, &cur, &prev);
+        if (bad || p_errs2 > 5) { mbe_useLastMbeParms(&cur, &prev); cur.repeat++; }
+        else cur.repeat = 0;
+        bad = 0;
+    } else {
+        bad = mbe_decodeAmbe2450Parms(p_ambe_d, &cur, &prev);
+        if (bad == 2 || bad == 3) cur.repeat = 0;
+        else if (p_errs2 > 3) { mbe_useLastMbeParms(&cur, &prev); cur.repeat++; }
+        else cur.repeat = 0;
+    }
     b->p.n = b->c.n = 0;
     if (!(bad == 0 && cur.repeat <= 3)) {
         mbe_initMbeParms(&cur, &prev, &prev_enh);
