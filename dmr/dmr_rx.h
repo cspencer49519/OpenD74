@@ -88,6 +88,10 @@ typedef struct {
     int      cach_tc;
     int      cach_new;           /* set on every parity-checked TACT; the caller clears it */
     uint32_t n_cach_ok, n_cach_bad;
+    /* carrier offset of the received downlink: sum of the sync fits' offset/gain (symbol units, 1 = 648 Hz) over
+       parity-checked CACHs; the caller reads and clears it (TX frequency trim, dmr/arm/trim.c) */
+    float    fofs_sum;
+    uint32_t fofs_n;
     uint32_t (*tsc)(void);       /* optional cycle counter for profiling */
     uint32_t dec_cyc_max;        /* worst burst-decode cycles */
     dmr_voice_cb voice_cb;

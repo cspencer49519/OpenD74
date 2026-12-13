@@ -309,6 +309,7 @@ void ui_tg_name(uint32_t id, const char *name)
 }
 
 /* after every stock redraw pass (UI task): publish the PTT band's target, override the UR line */
+void trim_poll(void);                                                   /* trim.c */
 static void ur_update(uint16_t bits)
 {
     urmode_t m;
@@ -316,6 +317,7 @@ static void ur_update(uint16_t bits)
     parse_ur((uint32_t)sel, &m);
     publish_txcfg(&m);
     publish_rxcfg();
+    trim_poll();
     if (bits & 0x7F) post_ur(sel, &m);
 }
 

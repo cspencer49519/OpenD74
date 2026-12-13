@@ -52,7 +52,8 @@ Also included:
   call picks the mode.
 - **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10` or `M17ECHO` as the UR call in DV mode.
-- **Menu items** for DMR ID, NXDN ID and Pager RIC (Configuration → System 993–995); menu 991 shows the OpenD74
+- **Menu items** for DMR ID, NXDN ID, Pager RIC and Digital TX Trim (Configuration → System 993–996); menu 991
+  shows the OpenD74
   version (V0.01b, also shown as "Current Version" in programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
 - **SD-card logs:** last-heard and received pages, as CSV.
@@ -103,15 +104,21 @@ from hotspot parrots. The one exception is marked.
 
 ## Known issues
 
-- **Trim your TX frequency for DMR, YSF and NXDN.** The TH-D74's reference oscillator can be several hundred Hz
-  off. D-STAR and FM don't mind, but 4FSK modes do. On the test radio, the hotspot only heard the D74's DMR
-  wake-up, and then saw about 15% BER, until band A was trimmed **+525 Hz**: an offset of `4.999475` MHz instead of
-  `5.000000` on a −5 MHz split. BER then dropped to under 1%, close to a commercial DMR radio's 0.1–0.2%.
+- **Set the digital TX frequency trim (menu 996).** The TH-D74's reference oscillator can be several hundred Hz
+  off; on the test radio it is about 470 Hz low (≈ −1.1 ppm, within spec). D-STAR and FM don't mind, but MMDVM
+  hotspots decode 4FSK badly that far off: the hotspot hears the DMR wake-up, then sees about 15% BER or nothing.
 
-  To trim your own radio:
+  **Menu → Configuration → System → 996 Digital TX Trim** moves the TX frequency of DMR, YSF, NXDN and M17
+  key-ups only, on every channel, from −1000 to +1000 Hz in 50 Hz steps. FM and D-STAR are never shifted. On the
+  test radio, +500 Hz took the hotspot's BER from nothing or 15% down to 0.2–1.2%.
+
+  To find your value:
   1. Key up to a parrot.
   2. Read the BER in the hotspot's log or dashboard.
-  3. Step the offset (`FO` over CAT, or the radio's offset setting) until BER is lowest.
+  3. Step the trim until BER is lowest.
+
+  "Auto", which learns the trim from the hotspot's downlink, is in the list but not calibrated yet. It applies
+  0 Hz until it is.
 - **DMR slot timing from cold is blind.** With a single key-up, the D74 can't listen for the hotspot's downlink
   between the wake-up and the call, so it puts its bursts a fixed time after the wake-up. Use the double key-up
   described under [Transmit](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call) instead: it times the call from

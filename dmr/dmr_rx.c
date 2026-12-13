@@ -288,6 +288,7 @@ RX_COLD static void cach_tact(dmr_rx_t *rx, uint32_t ts, int sign)
     at = b[0]; tc = b[4]; ls1 = b[8]; ls0 = b[12];
     if (b[14] != (at ^ tc ^ ls1) || b[18] != (tc ^ ls1 ^ ls0) || b[22] != (at ^ tc ^ ls0)) { rx->n_cach_bad++; return; }
     rx->n_cach_ok++;
+    rx->fofs_sum += c * ig; rx->fofs_n++;
     rx->cach_ts = ts; rx->cach_tc = tc; rx->cach_new = 1;
 }
 

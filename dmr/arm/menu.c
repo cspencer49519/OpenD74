@@ -50,6 +50,13 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013016f\n"
+    /* item 204: "Digital TX Trim" (label 0x7F04), kind 0 = list editor (130, trim.c), row formatter 0xc013014f
+       (stock kind-0: shows the current option's text) */
+    "    .hword 0x7F04\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
     "    .text\n");
 
 /* text-editor item -> descriptor id map (stock pairs at 0xc005e614 + ours), 0xFFFF terminated */
@@ -153,10 +160,10 @@ void ric_set(const char *buf)
 }
 
 /* ---- label getter hook (0xC0000238: ldr r3,[pc,#0]; bx r3; .word t0_label|1) ---- */
-static const char t0_ext[4][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC" };
+static const char t0_ext[5][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim" };
 void t0_label(char *dst, int idx)
 {
-    const char *s = (idx >= 0x7F00 && idx < 0x7F04) ? t0_ext[idx - 0x7F00]
+    const char *s = (idx >= 0x7F00 && idx < 0x7F05) ? t0_ext[idx - 0x7F00]
                   : (const char *)0xc000026cu + idx * 0x28 + (LANG() == 1 ? 0x14 : 0);
     MEMCPY(dst, s, 0x14);
 }

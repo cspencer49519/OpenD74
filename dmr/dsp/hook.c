@@ -202,6 +202,37 @@ static uint32_t n_dstar_run, n_dstar_skip, n_rxm_change;
 #define WANT_PG(b)   (rxm[b] == RXM_AUTO || rxm[b] == RXM_FM)
 #define WANT_FE(b)   (WANT_DMR(b) || WANT_YSF(b) || WANT_M17(b))   /* the shared 4800 sym/s front end */
 COLD static void band_restart(int b);
+/* carrier offset of the received DMR downlink (hotspot / repeater), for the ARM's digital TX frequency trim
+   (dmr/arm/trim.c): {magic "FOFS", Hz (signed, how far above our receiver it sounds), band, sequence}.
+   Averaged over >= 16 sync fits with a parity-checked CACH; 1 symbol unit = 648 Hz (DMR +-1944 Hz outer) */
+#define FOFS_ADDR  0x80001FD0u
+#define FOFS_MAGIC 0x53464F46u
+static uint32_t fofs_seq;
+COLD static void fofs_publish(void)
+{
+    int b;
+    for (b = 0; b < 2; b++) {
+        dmr_rx_t *r = rxs[b];
+        float hz;
+        if (r->fofs_n < 16) continue;
+        hz = r->fofs_sum / (float)r->fofs_n * 648.0f;
+        r->fofs_sum = 0; r->fofs_n = 0;
+#ifndef HOST
+        {
+            volatile uint32_t *m = (volatile uint32_t *)FOFS_ADDR;
+            volatile uint32_t *l1dwbar = (volatile uint32_t *)0x01844040u, *l1dwwc = (volatile uint32_t *)0x01844044u;
+            int w;
+            m[1] = (uint32_t)(int32_t)(hz < 0 ? hz - 0.5f : hz + 0.5f); m[2] = (uint32_t)b; m[3] = ++fofs_seq;
+            m[0] = FOFS_MAGIC;
+            *l1dwbar = FOFS_ADDR; *l1dwwc = 4;              /* write the 16 B back to shared RAM */
+            for (w = 0; w < 10000 && *l1dwwc; w++) ;
+        }
+#else
+        (void)hz;
+#endif
+    }
+}
+
 COLD static void rxmode_read(void)
 {
     uint8_t nm[2];
@@ -224,6 +255,7 @@ COLD static void rxmode_read(void)
     for (b = 0; b < 2; b++)
         if (nm[b] != rxm[b]) { rxm[b] = nm[b]; band_restart(b); n_rxm_change++; }
     dstar_ok = !(rxm[0] >= RXM_DMR && rxm[0] <= RXM_M17);   /* band A on a DMR/YSF/NXDN/M17 channel: no D-STAR */
+    fofs_publish();
 }
 
 static int inited, owner = -1;
