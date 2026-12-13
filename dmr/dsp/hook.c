@@ -202,34 +202,80 @@ static uint32_t n_dstar_run, n_dstar_skip, n_rxm_change;
 #define WANT_PG(b)   (rxm[b] == RXM_AUTO || rxm[b] == RXM_FM)
 #define WANT_FE(b)   (WANT_DMR(b) || WANT_YSF(b) || WANT_M17(b))   /* the shared 4800 sym/s front end */
 COLD static void band_restart(int b);
-/* carrier offset of the received DMR downlink (hotspot / repeater), for the ARM's digital TX frequency trim
-   (dmr/arm/trim.c): {magic "FOFS", Hz (signed, how far above our receiver it sounds), band, sequence}.
-   Averaged over >= 16 sync fits with a parity-checked CACH; 1 symbol unit = 648 Hz (DMR +-1944 Hz outer) */
 #define FOFS_ADDR  0x80001FD0u
 #define FOFS_MAGIC 0x53464F46u
-static uint32_t fofs_seq;
+/* Received DMR downlink's carrier offset, for the ARM's automatic digital TX trim (dmr/arm/trim.c).
+   The sync fits' offset alone is dominated by the discriminator's own DC (about -4600 Hz on the test radio), so a
+   baseline of that DC is kept from idle noise (no checked CACH for 256 blocks, matched-filter spread in the noise
+   range), and the published offset is (sync-fit mean - baseline). Calibration (12/2026): downlink -4196, noise
+   baseline -4604 -> +408 Hz; HackRF says ~+506.
+   layout (8 words): [0] magic, [1] downlink offset Hz (published only with an established baseline), [2] band,
+   [3] sequence, [4] baseline Hz, [5] last idle spread Hz | noise spread Hz << 16, [6] band | baseline samples << 8,
+   [7] fit gain x 1000. Sync fits: >= 16 with a parity-checked CACH; 1 symbol unit = 648 Hz (DMR +-1944 Hz outer) */
+#define FOFS_BASE_MIN 64                                /* idle samples (8/s) before the baseline is trusted */
+#define FOFS_G_NOM    437.0f                            /* fit gain on the test radio (stable +-0.3%) */
+static uint32_t fofs_seq, fofs_prev_n[2], fofs_base_n[2], fofs_last_t[2], fofs_rst_t[2], fofs_rej[2];
+static float fofs_base[2], fofs_nsd[2];                 /* noise mean and spread, matched-filter units */
+COLD static void fofs_wb(void)
+{
+#ifndef HOST
+    volatile uint32_t *l1dwbar = (volatile uint32_t *)0x01844040u, *l1dwwc = (volatile uint32_t *)0x01844044u;
+    int w;
+    *l1dwbar = FOFS_ADDR; *l1dwwc = 8;                  /* write the 32 B back to shared RAM */
+    for (w = 0; w < 10000 && *l1dwwc; w++) ;
+#endif
+}
+static float fsqrt(float x);
+COLD static int32_t f2i(float v) { return (int32_t)(v < 0 ? v - 0.5f : v + 0.5f); }
 COLD static void fofs_publish(void)
 {
     int b;
     for (b = 0; b < 2; b++) {
         dmr_rx_t *r = rxs[b];
-        float hz;
-        if (r->fofs_n < 16) continue;
-        hz = r->fofs_sum / (float)r->fofs_n * 648.0f;
-        r->fofs_sum = 0; r->fofs_n = 0;
-#ifndef HOST
-        {
-            volatile uint32_t *m = (volatile uint32_t *)FOFS_ADDR;
-            volatile uint32_t *l1dwbar = (volatile uint32_t *)0x01844040u, *l1dwwc = (volatile uint32_t *)0x01844044u;
-            int w;
-            m[1] = (uint32_t)(int32_t)(hz < 0 ? hz - 0.5f : hz + 0.5f); m[2] = (uint32_t)b; m[3] = ++fofs_seq;
-            m[0] = FOFS_MAGIC;
-            *l1dwbar = FOFS_ADDR; *l1dwwc = 4;              /* write the 16 B back to shared RAM */
-            for (w = 0; w < 10000 && *l1dwwc; w++) ;
+        volatile uint32_t *m = (volatile uint32_t *)FOFS_ADDR;
+        float k = 648.0f / (r->fofs_g > 0 ? r->fofs_g : FOFS_G_NOM);
+        if (r->fofs_n && r->fofs_n < 16 && r->fofs_n == fofs_prev_n[b]) {
+            r->fofs_sum = 0; r->fofs_n = 0;             /* a call's last few fits, no more coming: drop them */
         }
-#else
-        (void)hz;
-#endif
+        fofs_prev_n[b] = r->fofs_n;
+        if (r->fofs_n >= 16) {
+            float sym = r->fofs_sum / (float)r->fofs_n;  /* symbol units (1 = 648 Hz) */
+            r->fofs_sum = 0; r->fofs_n = 0;
+            if (fofs_base_n[b] < FOFS_BASE_MIN || r->fofs_g <= 0) continue;
+            m[1] = (uint32_t)f2i((sym - fofs_base[b] / r->fofs_g) * 648.0f);
+            m[2] = (uint32_t)b; m[3] = ++fofs_seq;
+            m[4] = (uint32_t)f2i(fofs_base[b] * k); m[7] = (uint32_t)f2i(r->fofs_g * 1000.0f);
+            m[0] = FOFS_MAGIC;
+            fofs_wb();
+        } else if (r->fofs_n == 0 && WANT_FE(b)) {
+            /* idle: matched-filter mean / spread over the last 240 samples; noise-like spread only (an FM or
+               D-STAR signal is narrower, and would pull the mean to its own carrier) */
+            float sm = 0, q = 0, mean, sd;
+            uint32_t nb = fofs_base_n[b];
+            int i;
+            /* fresh samples only: 240 new since the last look (a squelched band stops) and 512 past a restart
+               (zeroed input history) */
+            if (r->t - fofs_last_t[b] < 240u || r->t - fofs_rst_t[b] < 512u) continue;
+            fofs_last_t[b] = r->t;
+            for (i = 0; i < 240; i++) { float y = DMR_YAT(r, r->t - 1u - (uint32_t)i); sm += y; q += y * y; }
+            mean = sm / 240.0f; sd = q / 240.0f - mean * mean; sd = sd > 0 ? fsqrt(sd) : 0;
+            if (sd <= 0) continue;
+            if ((nb >= 16 && (sd < 0.65f * fofs_nsd[b] || sd > 1.5f * fofs_nsd[b]))
+                || (nb >= FOFS_BASE_MIN && (mean - fofs_base[b] > 1.2f * fofs_nsd[b] || fofs_base[b] - mean > 1.2f * fofs_nsd[b]))) {
+                if (++fofs_rej[b] >= 48) { fofs_base_n[b] = 0; fofs_rej[b] = 0; }   /* lost: learn again */
+                continue;
+            }
+            fofs_rej[b] = 0;
+            nb = nb < 256 ? nb + 1 : 256;               /* running mean, then an EMA over ~256 samples (~30 s) */
+            fofs_base[b] += (mean - fofs_base[b]) / (float)nb;
+            fofs_nsd[b] += (sd - fofs_nsd[b]) / (float)(nb < 64 ? nb : 64);
+            fofs_base_n[b] = nb;
+            m[4] = (uint32_t)f2i(fofs_base[b] * k);
+            m[5] = ((uint32_t)f2i(sd * k) & 0xFFFFu) | ((uint32_t)f2i(fofs_nsd[b] * k) << 16);
+            m[6] = (uint32_t)b | (nb << 8);
+            m[0] = FOFS_MAGIC;
+            fofs_wb();
+        }
     }
 }
 
@@ -325,7 +371,7 @@ COLD static int m17_call_update(void)
 COLD static void band_restart(int b)
 {
     dmr_rx_restart(rxs[b]); ysf_rx_restart(ysfs[b]); m17_rx_restart(m17s[b]); nxdn_rx_restart(nxs[b]);
-    pocsag_rx_restart(pgs[b]); skipping[b] = 0;
+    pocsag_rx_restart(pgs[b]); skipping[b] = 0; fofs_rst_t[b] = rxs[b]->t;
 }
 
 /* good syncs / headers seen on a band, all modes (presence detection) */

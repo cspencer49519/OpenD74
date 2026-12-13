@@ -92,6 +92,7 @@ typedef struct {
        parity-checked CACHs; the caller reads and clears it (TX frequency trim, dmr/arm/trim.c) */
     float    fofs_sum;
     uint32_t fofs_n;
+    float    fofs_g, fofs_c;         /* last checked fit: gain and offset (matched-filter units) */
     uint32_t (*tsc)(void);       /* optional cycle counter for profiling */
     uint32_t dec_cyc_max;        /* worst burst-decode cycles */
     dmr_voice_cb voice_cb;

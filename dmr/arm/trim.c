@@ -10,7 +10,8 @@
  *    digital: the PTT band is DV/DR and its UR call is a DMR/YSF/NXDN/M17 target (TXCFG, the same block the
  *    DSP uses to decide what to transmit).
  *  - Auto: the DSP measures how far above us a received DMR downlink (hotspot / repeater) sounds, from the offset
- *    of its sync fits (FOFS block, dmr/dsp/hook.c fofs_publish). Our reference is low by the same amount, so the
+ *    of its sync fits less the discriminator's own DC measured on idle noise (FOFS block, dmr/dsp/hook.c
+ *    fofs_publish). Our reference is low by the same amount, so the
  *    TX is moved up by it. The value is kept in settings, so it survives power-off and is used until the radio
  *    hears a downlink again.
  *  - Manual: menu Configuration > System > 996 "Digital TX Trim": Auto, or -1000 .. +1000 Hz in 50 Hz steps
@@ -56,7 +57,8 @@ static void trim_write(trim_set_t *t)
 }
 
 static uint32_t fofs_seen;
-/* UI task (ui.c ur_update): take a new downlink measurement; store it when it moved by >= 25 Hz (flash wear) */
+/* UI task (ui.c ur_update): take a new downlink measurement; store it when it moved by >= 50 Hz (flash wear;
+   the measurement wanders by +-30 Hz) */
 void trim_poll(void)
 {
     trim_set_t t;
@@ -66,7 +68,7 @@ void trim_poll(void)
     hz = (int32_t)FOFS[1];
     if (hz < -2000 || hz > 2000) return;
     trim_read(&t);
-    if (t.learned == TRIM_NONE || hz - t.learned >= 25 || t.learned - hz >= 25) {
+    if (t.learned == TRIM_NONE || hz - t.learned >= 50 || t.learned - hz >= 50) {
         t.learned = (int16_t)hz;
         trim_write(&t);
     }

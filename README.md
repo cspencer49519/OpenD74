@@ -112,13 +112,19 @@ from hotspot parrots. The one exception is marked.
   key-ups only, on every channel, from −1000 to +1000 Hz in 50 Hz steps. FM and D-STAR are never shifted. On the
   test radio, +500 Hz took the hotspot's BER from nothing or 15% down to 0.2–1.2%.
 
-  To find your value:
+  **Auto** (the first option) learns the trim by itself. Whenever the radio receives a DMR downlink (your hotspot
+  or repeater answering anyone), it measures how far that signal is from its own receiver and stores the result.
+  It then shifts digital key-ups by the same amount. The menu shows the learned value, for example "Auto +399 Hz".
+  To teach it, let the radio hear one DMR transmission through the hotspot, for example someone else's call or a
+  parrot reply. It keeps the value across power-off.
+
+  On the test radio, Auto learned +399…+442 Hz (HackRF reference: about +506), and every D74 key-up then reached
+  the hotspot with 0.4–1.0% BER.
+
+  If you prefer a fixed value:
   1. Key up to a parrot.
   2. Read the BER in the hotspot's log or dashboard.
   3. Step the trim until BER is lowest.
-
-  "Auto", which learns the trim from the hotspot's downlink, is in the list but not calibrated yet. It applies
-  0 Hz until it is.
 - **DMR slot timing from cold is blind.** With a single key-up, the D74 can't listen for the hotspot's downlink
   between the wake-up and the call, so it puts its bursts a fixed time after the wake-up. Use the double key-up
   described under [Transmit](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call) instead: it times the call from
