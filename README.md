@@ -38,14 +38,13 @@ segments, and the radio keeps every stock feature.
 
 | Mode | Receive | Transmit | Voice codec |
 |---|---|---|---|
-| DMR (Tier II) | yes, caller ID + talkgroup names | yes (group / private call, TS1/TS2) ¹ | AMBE+2 |
-| YSF / System Fusion (V/D mode 2) | yes | yes (DG-ID) ¹ | AMBE+2 |
-| NXDN48 | yes | yes (talk group / unit call, RAN) ¹ | AMBE+2 |
+| DMR (Tier II) | yes, caller ID + talkgroup names | yes (group / private call, TS1/TS2) | AMBE+2 |
+| YSF / System Fusion (V/D mode 2) | yes | yes (DG-ID) | AMBE+2 |
+| NXDN48 | yes | yes (talk group / unit call, RAN) | AMBE+2 |
 | M17 | yes | yes | Codec2 3200 |
 | POCSAG pager | yes, as APRS-style messages | no | – |
 | D-STAR, FM, APRS | stock | stock | stock |
 
-¹ See [Known issues](#known-issues).
 
 Also included:
 
@@ -53,7 +52,8 @@ Also included:
   call picks the mode.
 - **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10` or `M17ECHO` as the UR call in DV mode.
-- **Menu items** for DMR ID, NXDN ID and Pager RIC (Configuration → System 993–995).
+- **Menu items** for DMR ID, NXDN ID and Pager RIC (Configuration → System 993–995); menu 991 shows the OpenD74
+  version (V0.01b, also shown as "Current Version" in programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
 - **SD-card logs:** last-heard and received pages, as CSV.
 - **A full-screen power-on logo**, replaceable with any 240 × 180 image.
@@ -95,7 +95,7 @@ from hotspot parrots. The one exception is marked.
   </tr>
   <tr>
     <td align="center"><img src="docs/images/menu_ids.png" width="240"><br><sub><b>Menu</b>: DMR ID, NXDN ID and
-      Pager RIC<br>(Config (MOD) → System)</sub></td>
+      Pager RIC<br>(Configuration → System)</sub></td>
     <td align="center" colspan="2"><img src="dmr/arm/boot_logo.jpg" width="320"><br><sub><b>Power-on logo</b>
       (240 × 180, full colour; <code>make arm LOGO="--image your.png"</code>)</sub></td>
   </tr>
@@ -103,10 +103,29 @@ from hotspot parrots. The one exception is marked.
 
 ## Known issues
 
-- **DMR, YSF and NXDN transmit are broken in the current build.** The hotspot hears the DMR wake-up but never a
-  voice header. YSF and NXDN lose sync every 0.1–0.5 s and keep recovering, so a parrot plays back fragments. M17
-  transmit, which does not use the AMBE+2 transcoder, works. This is a regression from recent DSP changes and is
-  being investigated. All receive modes are unaffected.
+- **Trim your TX frequency for DMR, YSF and NXDN.** The TH-D74's reference oscillator can be several hundred Hz
+  off. D-STAR and FM don't mind, but 4FSK modes do. On the test radio, the hotspot only heard the D74's DMR
+  wake-up, and then saw about 15% BER, until band A was trimmed **+525 Hz**: an offset of `4.999475` MHz instead of
+  `5.000000` on a −5 MHz split. BER then dropped to under 1%, close to a commercial DMR radio's 0.1–0.2%.
+
+  To trim your own radio:
+  1. Key up to a parrot.
+  2. Read the BER in the hotspot's log or dashboard.
+  3. Step the offset (`FO` over CAT, or the radio's offset setting) until BER is lowest.
+- **DMR slot timing from cold is blind.** With a single key-up, the D74 can't listen for the hotspot's downlink
+  between the wake-up and the call, so it puts its bursts a fixed time after the wake-up. Use the double key-up
+  described under [Transmit](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call) instead: it times the call from
+  the downlink and worked every time in testing. That time was calibrated against an MMDVM_HS Dual Hat
+  (v1.6.5, MMDVMHost 20240210) on a Pi Zero W, at 108 symbols for TS2 and 234 for TS1.
+
+  A hotspot with different latency can need other values: if the hotspot logs "Downlink Activate" but no voice
+  header, recalibrate. Build with `-DTX_SHIFT_SWEEP=36`, power-cycle the radio, make 8 key-ups, and see which
+  ones the hotspot accepts. Each key-up *n* uses a shift of (*n*−1)×36 symbols. Then set `TX_SHIFT_SYMS` in
+  `dmr/dsp/hook.c`.
+- **Duplex hotspots need a good link.** A duplex hotspot hears much worse while it transmits its own downlink.
+  A path that is fine for D-STAR, and for the DMR wake-up, can still lose DMR, YSF and NXDN voice. This happened
+  in testing: the hotspot was behind a metal wall about 25 ft away. Move closer, or improve the antenna
+  separation, before debugging anything else.
 - **Only one voice call at a time.** During an M17 call, DMR/YSF/NXDN voice on the other band is detected but not
   decoded until the call ends.
 - **The DSP is close to its limits.** CPU and memory are nearly full (see `research/ROADMAP.md` §5).
@@ -180,10 +199,15 @@ shared hotspot frequency from coming through as noise.
 | anything else | D-STAR (stock) |
 
 The UR line then shows the target, for example `DMR TG91 TS2` or a talkgroup name from the SD card. Set your IDs
-under **Menu → Configuration (shown as "Config (MOD)") → System**:
+under **Menu → Configuration → System**:
 - **993 DMR ID**;
 - **994 NXDN ID**;
 - **995 Pager RIC**: only pages to this RIC pop up; 0 shows all.
+
+**Starting a DMR call on a duplex hotspot:** key up for about a second, release, then key up again within 1–2
+seconds and talk. The first key-up wakes the hotspot; during the pause the D74 hears its downlink and times the
+call from it, the way a DMR radio does. A single key-up from cold uses a calibrated fixed delay instead, which
+depends on the hotspot's latency and can miss (see [Known issues](#known-issues)).
 
 For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 echo) rather than live talkgroups.
 
@@ -254,19 +278,63 @@ make arm LOGO=                               # stock KENWOOD logo
 
 ## Flash
 
-1. Connect USB and power the radio on while holding **PTT + 1**. This is firmware programming mode. On macOS the
-   port is `/dev/cu.usbmodem…`; on Linux it is usually `/dev/ttyACM0`. Under WSL, attach the radio to Linux first
-   with `usbipd` (untested).
-2. Flash one image. You will be asked to type a confirmation:
+OpenD74 is **two firmware images, and you must flash both**:
+
+| Image | Built as | Radio flash segment | What it contains |
+|---|---|---|---|
+| **DSP** | `build/opend74_dsp.bin` | `DATA_00E0` | demodulators, modulators and vocoders: DMR, YSF, NXDN, M17, POCSAG |
+| **ARM** | `build/opend74_fw.bin` | `FIRMWARE` | the user interface: caller ID, UR targets, receive modes, menus, SD services, logo, version |
+
+The two work as a pair. With only the DSP flashed, the radio has no way to choose a mode or show a call. With only
+the ARM flashed, there is nothing to decode or transmit the digital modes. Each image needs its own trip into
+programming mode, with a power-cycle in between. The order doesn't matter.
+
+### Enter firmware programming mode
+
+1. Turn the radio **off** and connect it to the computer with a USB **data** cable.
+2. Press and **hold PTT and the `1` key** together.
+3. While still holding both, **turn the radio on**. Keep holding until the screen changes to the firmware
+   programming screen (it shows **Current Version …**), then let go.
+
+   If the radio boots normally instead, turn it off and try again.
+4. Check that the computer sees it in programming mode:
+   ```sh
+   .venv/bin/python tools/thd74flash.py detect --port /dev/cu.usbmodemXXXX   # must print "mode: FWPROG"
+   ```
+   `PCRIG` means the radio is running normally: go back to step 1. The port is `/dev/cu.usbmodem…` on macOS
+   (`ls /dev/cu.usbmodem*`) and usually `/dev/ttyACM0` on Linux. Under WSL, attach the radio to Linux with
+   `usbipd` first; that path is untested.
+
+### Flash both images
+
+1. Enter programming mode (above), then flash the **DSP** image:
    ```sh
    make flash-dsp PORT=/dev/cu.usbmodemXXXX
+   ```
+   Type `FLASH MY RADIO` when asked. The tool erases, writes and has the radio verify the checksum. It ends with
+   **FLASH COMPLETE**, or **FAILED** and the reason.
+2. **Turn the radio off.** It stays in programming mode until you do; the bootloader shows its own
+   "Information Completed" screen.
+3. Enter programming mode again, then flash the **ARM** image:
+   ```sh
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
-3. Power-cycle the radio. Repeat steps 1–3 for the other image.
+4. Turn the radio off, then **on normally**. You should see the OpenD74 power-on logo, and
+   **Menu → Configuration → System → 991 Version** should show **V0.01b**.
 
-The order does not matter, but both images are needed for the features above.
-`tools/thd74flash.py detect --port …` reports whether the radio is in programming mode (`FWPROG`) or normal mode
-(`PCRIG`). To go back to stock, flash the extracted stock segments the same way, or run Kenwood's updater.
+Notes:
+- **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
+  with an image, programming mode still works, so you can always flash again.
+- **Interrupted flash** (cable pulled, battery flat): enter programming mode and flash the same image again.
+- **Back to stock:** flash the extracted stock segments the same way, or run Kenwood's own updater. That should
+  work on a radio running OpenD74: the update protocol treats a different version as "update required". It has not
+  been tried yet.
+  ```sh
+  .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
+  .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
+  ```
+- **The version in programming mode** shows OpenD74's version (V0.01b). CAT `FV` keeps answering V1.11, so
+  Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
 

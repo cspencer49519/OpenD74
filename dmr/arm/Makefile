@@ -1,8 +1,8 @@
 CC = arm-none-eabi-gcc
 CFLAGS = -mcpu=arm926ej-s -mthumb -mthumb-interwork -Os -ffreestanding -fno-builtin -nostdlib -Wall $(EXTRA)
 STOCK_FW ?= ../../re/v111/00_FIRMWARE_00200000.bin
-# base image: stock V1.11 FIRMWARE with the "Configuration" menu title renamed "Config (MOD)" (string 9)
-BASE_FW ?= ../../build/fw_base.bin
+# base image: the stock V1.11 FIRMWARE segment
+BASE_FW ?= $(STOCK_FW)
 OUT ?= ../../build/fw_callerid.bin
 
 # power-on logo: full screen 240x180 (logo.c + tools/boot_logo.py --full). LOGO is boot_logo.py's source
@@ -14,19 +14,15 @@ PYV  ?= ../../.venv/bin/python
 LOGO_OBJ   = $(if $(strip $(LOGO)),logo.o)
 LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)
 
-$(BASE_FW): $(STOCK_FW)
-	mkdir -p $(dir $@)
-	cp $< $@
-	python3 ../../tools/patch_string.py set $@ 9 "Config (MOD)"
-
-callerid.elf: callerid.c ui.c menu.c sdlook.c logo.c link.ld $(BASE_FW)
+callerid.elf: callerid.c ui.c menu.c sdlook.c version.c logo.c link.ld $(BASE_FW)
 	$(if $(strip $(LOGO)),$(PYV) ../../tools/boot_logo.py --full $(LOGO_BIN) $(LOGO))
 	$(if $(strip $(LOGO)),$(CC) $(CFLAGS) '-DLOGO_BIN="$(LOGO_BIN)"' -c logo.c -o logo.o)
 	$(CC) $(CFLAGS) -DUI_LINES -c callerid.c -o callerid.o
 	$(CC) $(CFLAGS) -c ui.c -o ui.o
 	$(CC) $(CFLAGS) '-DMENU_SRC="$(BASE_FW)"' -c menu.c -o menu.o
 	$(CC) $(CFLAGS) -c sdlook.c -o sdlook.o
-	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o $(LOGO_OBJ) -lgcc
+	$(CC) $(CFLAGS) -c version.c -o version.o
+	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o $(LOGO_OBJ) -lgcc
 
 # handler-table entry 92 (DSP-message handler) 0xc00c2cc9 -> dmr_dsp_handler
 # main-screen layout (ui.c, see re/ui_layout_notes.md):
@@ -58,11 +54,17 @@ MENU_PATCHES = $(foreach a,c003ed58 c005f150 c0069a7c c0088034 c012ea2c c012ef2c
 	--bl c005eba2=ed_key:c005f5c8
 # SD DMR-ID lookup (sdlook.c): Fs task main loop's dispatcher call -> fs_hook (handles 0x01208001, else stock)
 SD_PATCHES = --bl c01644b8=fs_hook:c007fef0
+# version shown on the radio (version.c): version getter c006a72c -> ldr r3,[pc,#0]; bx r3; .word fw_version
+VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730=fw_version:24092500 \
+	--bytes c00000a0=56302e303162202020202020202020:56312e31312e303030202020202020 \
+	--bl c002b0d2=stock_version:c0027a50 --bl c00b6200=stock_version:c0027a50
+# (header version field "V1.11.000" -> "V0.01b": bootloader "Current Version" + update-protocol compare;
+#  CAT FV and c00b6200 keep reading "V1.11.000" through stock_version)
 image: callerid.elf
-	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(LOGO_PATCH)
+	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(LOGO_PATCH)
 
 clean:
-	rm -f callerid.o ui.o menu.o sdlook.o logo.o callerid.elf debugcat.o debugcat.elf
+	rm -f callerid.o ui.o menu.o sdlook.o version.o logo.o callerid.elf debugcat.o debugcat.elf
 .PHONY: image clean
 
 # ---- debug CAT commands (ZV ZR ZW ZS ZT ZK ZE), installed on top of the caller-ID image

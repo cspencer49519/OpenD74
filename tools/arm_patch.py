@@ -11,6 +11,8 @@
   table entry) with SYMBOL|1 (Thumb), checking the old value equals EXPECT.
 - --word ADDR=SYMBOL[:EXPECT] same without the Thumb bit (data address).
 - --half ADDR=VAL:EXPECT replaces the 16-bit halfword at ADDR (hex values).
+- --bytes ADDR=HEX:EXPECTHEX replaces len(HEX) bytes at ADDR, checking the old bytes equal EXPECTHEX
+  (same length; e.g. a string in a header).
 - --bl ADDR=SYMBOL:OLDTARGET retargets the Thumb BL pair at ADDR to SYMBOL, checking
   that it currently calls OLDTARGET (hex, without the Thumb bit).
 """
@@ -60,7 +62,7 @@ def main():
         print(f'placed {name:6} {typ:8} {size:5} bytes @ {addr:#x}')
     args = sys.argv[4:]
     for i, a in enumerate(args):
-        if a not in ('--ptr', '--word', '--half', '--bl'):
+        if a not in ('--ptr', '--word', '--half', '--bl', '--bytes'):
             continue
         addr_s, rest = args[i + 1].split('=')
         val_s, _, expect = rest.partition(':')
@@ -77,6 +79,15 @@ def main():
             struct.pack_into('<HH', img, o, 0xF000 | ((off >> 12) & 0x7FF), 0xF800 | ((off >> 1) & 0x7FF))
             assert bl_target(img, addr) == tgt
             print(f'bl      @ {addr:#x}: {old:#x} -> {tgt:#x} ({val_s})')
+            continue
+        if a == '--bytes':
+            new, old_exp = bytes.fromhex(val_s), bytes.fromhex(expect)
+            if len(new) != len(old_exp):
+                raise SystemExit(f'bytes @ {addr:#x}: new and expected lengths differ')
+            if bytes(img[o:o + len(new)]) != old_exp:
+                raise SystemExit(f'bytes @ {addr:#x} are {bytes(img[o:o + len(new)]).hex()}, expected {expect}')
+            img[o:o + len(new)] = new
+            print(f'bytes   @ {addr:#x}: {old_exp!r} -> {new!r}')
             continue
         if a == '--half':
             val = int(val_s, 16)

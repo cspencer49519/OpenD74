@@ -1136,7 +1136,10 @@ int16_t *dmr_process(void *ring, int16_t *src)
 #define TX_DUP 1                          /* 1 = one slot (whichever the hotspot's phase gives), 2 = both slots */
 #endif
 #ifndef TX_SHIFT_SYMS
-#define TX_SHIFT_SYMS (tx_slot == 1 ? 216 : 36)                  /* dup 1: symbols of carrier between the wake-up and the header (see dmr_tx.h) */
+#define TX_SHIFT_SYMS (tx_slot == 1 ? 234 : 108)                 /* dup 1: symbols of carrier between the wake-up and the header (see dmr_tx.h).
+                                             Calibrated 2026-12-13 (TX_SHIFT_SWEEP=36, MMDVM_HS Dual Hat v1.6.5, MMDVMHost 20240210, Pi Zero W):
+                                             0 none, 36 TS2 marginal, 72 none, 108 TS2, 144/180 none, 216 TS1, 252 TS1.
+                                             (Dec 2026 on v1.6.1: TS2 0-72, TS1 180-252.) Blind timing: depends on the hotspot's latency */
 #endif
 #ifdef TX_SHIFT_SWEEP                     /* calibration: key-up n uses (n-1) % 8 x TX_SHIFT_SWEEP symbols */
 #define TX_SHIFT_OF(s) ((s) * TX_SHIFT_SWEEP)
