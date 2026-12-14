@@ -211,6 +211,12 @@ static uint32_t n_dstar_run, n_dstar_skip, n_rxm_change;
 uint32_t dstar_frames[2], dstar_cyc_max[2];
 extern volatile int term_call;            /* MMDVM terminal playback on band A (hs_tick / term_dec, below) */
 COLD int term_dec(void *st, void *out);   /* debug (peek): voice frames out, worst decoder call (cycles) per band */
+extern volatile int hot_mode;             /* MMDVM hotspot: band A RF D-STAR to and from the host (hs_tick, below) */
+extern volatile int hot_tap;              /* hotspot RX tap on band A (hot_mode unless HS[61] bit 0, debug) */
+COLD void hr_voice(const int16_t *s);     /* hotspot RX taps (below) */
+COLD void hr_sd(int fr, uint32_t w, int d3);
+COLD void hr_event(int ev, const uint8_t *h);
+COLD int hot_dec(void *st, void *out, void *p28, void *p32, void *tmp);
 #define WANT_DMR(b)  (rxm[b] == RXM_AUTO || rxm[b] == RXM_DMR)
 #define WANT_YSF(b)  (rxm[b] == RXM_AUTO || rxm[b] == RXM_YSF)
 #define WANT_NXDN(b) (rxm[b] == RXM_AUTO || rxm[b] == RXM_NXDN)
@@ -1176,7 +1182,7 @@ typedef int (*dstar_dec_t)(void *, void *, void *, void *, void *);
 int dstar_dec_a(void *st, void *out, void *p28, void *p32, void *tmp)   /* CALLP target from stock code: must stay in L2 */
 {
     int b = (uintptr_t)st == 0x11823C38u + 4760u;
-    if (term_call && !b) return term_dec(st, out);
+    if (!b && (term_call | hot_tap)) return hot_dec(st, out, p28, p32, tmp);   /* MMDVM terminal / hotspot */
     if (dstar_ok[b]) {
         n_dstar_run++;
 #ifndef HOST
@@ -1194,6 +1200,53 @@ int dstar_dec_a(void *st, void *out, void *p28, void *p32, void *tmp)   /* CALLP
     return 0;
 }
 
+
+/* MMDVM hotspot RX: the stock receiver's single call sites for the RF header (CRC OK, A4 kind 0), end pattern (A1)
+   and signal loss (A2) come here; band 0 = A. The events join our ordered queue to the host. CALLP targets must be
+   in L2 (+-4 MB), which is full: the L2 entries are 4-instruction jumps (B0 is a scratch register, B3 still holds
+   the caller's return address) to the C code in DDR. */
+#ifndef HOST
+#define L2_JUMP(name, target) \
+    __asm__("    .text\n    .global " #name "\n" #name ":\n" \
+            "    mvkl .s2 " #target ", b0\n    mvkh .s2 " #target ", b0\n    b .s2 b0\n    nop 5\n")
+L2_JUMP(hr_hdr_w, hr_hdr_c);
+L2_JUMP(hr_end_w, hr_end_c);
+L2_JUMP(hr_loss_w, hr_loss_c);
+#endif
+COLD SMALL void hr_hdr_c(int kind, const uint8_t *h, int len, int band)
+{
+    if (!band && hot_mode) hr_event(1, h);
+    ((void (*)(int, const void *, int, int))0x11812A00u)(kind, h, len, band);
+}
+COLD SMALL void hr_end_c(int band)
+{
+    if (!band && hot_mode) hr_event(2, 0);
+    ((void (*)(int))0x1181CBE0u)(band);
+}
+COLD SMALL void hr_loss_c(int band)
+{
+    if (!band && hot_mode) hr_event(4, 0);
+    ((void (*)(int))0x1181CB80u)(band);
+}
+/* MMDVM hotspot RX tap (research/hotspot_dsp.md §3), band A, every block: around the stock frame decoder, catch each
+   new voice frame (frame-ready u32 D+3640, cleared here first: the bit SM does not run every block; soft bits at
+   *(D+3608)) and each completed slow-data word (per-superframe store D+0x8BC, index D[1718], 0 = sync) */
+COLD int hot_dec(void *st, void *out, void *p28, void *p32, void *tmp)
+{
+    uint8_t *D = (uint8_t *)st + 200;
+    uint8_t on = D[1713], n = D[1715], fr = D[1718];
+    volatile uint32_t *sw = (volatile uint32_t *)(D + 0x8BC + 84 * D[1729] + 4 * fr);
+    int r;
+    if (term_call) return term_dec(st, out);            /* terminal playback replaces band A's receiver */
+    if (!dstar_ok[0]) { n_dstar_skip++; return 0; }
+    *(volatile uint32_t *)(D + 3640) = 0;
+    n_dstar_run++;
+    r = ((dstar_dec_t)0x118077e0u)(st, out, p28, p32, tmp);
+    if (r == 1) dstar_frames[0]++;
+    if (*(volatile uint32_t *)(D + 3640) == 1) hr_voice(*(const int16_t **)(D + 3608));
+    if (on && D[1715] < n) hr_sd(fr, *sw, D[3]);
+    return r;
+}
 
 COLD static void dump_pump(void);
 #ifdef TX_TAIL
@@ -1851,7 +1904,7 @@ COLD static void term_tx_tap(int dv)
 {
     int r, i;
     uint8_t *q;
-    if (!t_mode || !dv) { t_tx_last_r = -1; return; }
+    if (t_mode != 1 || !dv) { t_tx_last_r = -1; return; }   /* terminal mode only (2 = hotspot: mic goes on air) */
     r = *(volatile uint8_t *)0x1182808C;
     if (t_tx_last_r >= 0 && r != t_tx_last_r && r < 6) {
         const volatile uint8_t *f = (const volatile uint8_t *)0x1182808E + 9 * r;
@@ -1880,6 +1933,181 @@ COLD static void term_tx_send(void)
     }
 }
 
+/* ---- MMDVM hotspot (HS[62] == 2, research/hotspot_dsp.md): band A is the host's D-STAR RF side ----
+ * TX: the ARM keys band A (simulated PTT) for a host call and sets HS[63]; the stock DV generator then runs as for a
+ * user key-up (preamble, sync, the host's header), but its voice frames come from the host: the vocoder posts its
+ * encoder output into a 10-entry FIFO (0x11828296, 5 u16 per entry, MMDVM byte order) and the generator copies
+ * entry rk into the ring at each frame boundary, so we rewrite entry rk every block (stock encoder off). Slow data:
+ * the generator reads its 60-byte buffer through obj+0x950, which we point at hs_sd (brev8 of the host's scrambled
+ * bytes; the generator adds the sync itself). Host frames: 4 x 12-byte slots in the HS ring (hotspot layout).
+ * RX: frames, slow data, header, end and loss from band A's stock receiver (dstar_dec_a, hr_*_w) -> class 0 cmd 0x63
+ * {flags (2 end, 4 lost), 9 AMBE, 3 slow data} and cmd 0x64 {offset, 14 header bytes}, in order, when the mailbox
+ * is quiet. */
+#define G_STATE  (*(volatile uint8_t  *)0x1182777Cu)   /* obj+8: 1 pre, 2 sync, 3 hdr, 4 voice, 5 sync, 6 sd, 7 EOT */
+#define G_SDIDX  (*(volatile uint16_t *)0x11827788u)   /* obj+20: slow-data byte index 0..59 */
+#define G_FN     (*(volatile uint16_t *)0x11827792u)   /* obj+30: frame number of the frame in the ring */
+#define G_SDPTR  (*(volatile uint32_t *)0x118280C4u)   /* obj+0x950: slow-data source */
+#define G_CE     (*(volatile uint8_t  *)0x118280CEu)   /* end requested (ARM 2/0x22) */
+#define G_CF     (*(volatile uint8_t  *)0x118280CFu)
+#define G_D0     (*(volatile uint8_t  *)0x118280D0u)
+#define G_RK     (*(volatile uint8_t  *)0x11828295u)   /* FIFO read index (generator) */
+#define G_FIFO   ((volatile uint16_t *)0x11828296u)    /* 10 x 5 u16, MMDVM byte order, high byte first */
+#define G_ENC_EN (*(volatile uint32_t *)0x11828324u)   /* stock encoder posts (1 = on) */
+#define HQ_N 8
+volatile int hot_mode DDRBSS, hot_tap DDRBSS;
+static uint8_t hq[HQ_N][12] DDRBSS, hq_w DDRBSS, hq_r DDRBSS, hq_eot DDRBSS;
+static uint8_t hs_sd[60] DDRBSS;
+static uint8_t ht_cur[12] DDRBSS, ht_nxt[12] DDRBSS, ht_cur_fn DDRBSS, ht_nxt_fn DDRBSS, ht_nxt_null DDRBSS;
+static uint8_t ht_on DDRBSS, ht_end DDRBSS, ht_done DDRBSS;
+static int ht_rk DDRBSS;
+static uint32_t ht_end_blk DDRBSS;
+uint32_t hot_stat[8] DDRBSS;          /* debug: TX key-ups, host frames on air, nulls, ends, RX frames, RX headers,
+                                         RX ends/losses, RX queue drops */
+COLD static uint8_t brev8(uint8_t b);
+
+/* tx_common key-up: is this a host key-up? (HS[63], set by the ARM before it keyed) */
+COLD SMALL static int ht_keyup(void)
+{
+    volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
+    const volatile uint8_t *m = (const volatile uint8_t *)HS_ADDR;
+    int i;
+    *l1dibar = HS_ADDR; *l1diwc = 16;
+    for (i = 0; i < 10000 && *l1diwc; i++) ;
+    ht_on = *(const volatile uint32_t *)m == HS_MAGIC && m[62] == 2 && m[63] == 1;
+    if (!ht_on) return 0;
+    ht_rk = -1; ht_end = 0; ht_done = 0;
+    for (i = 0; i < 60; i += 3) { hs_sd[i] = 0x68; hs_sd[i + 1] = 0x94; hs_sd[i + 2] = 0xAF; }   /* brev8(16 29 F5) */
+    hot_stat[0]++;
+    return 1;
+}
+COLD SMALL static void ht_take_next(void)
+{
+    static const uint8_t nul[12] = { 0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x61, 0xE8, 0x16, 0x29, 0xF5 };
+    const uint8_t *f = nul;
+    int i;
+    ht_nxt_null = hq_r == hq_w;
+    if (!ht_nxt_null) f = hq[hq_r++ % HQ_N];
+    for (i = 0; i < 12; i++) ht_nxt[i] = f[i];
+    ht_nxt_fn = (!ht_nxt_null && f[9] == 0x55 && f[10] == 0x2D && f[11] == 0x16) ? 0 : (uint8_t)((ht_cur_fn + 1) % 21);
+}
+/* every DV TX block of a host key-up, after the stock generator ran */
+COLD SMALL static void ht_block(void)
+{
+    int rk = G_RK, i;
+    volatile uint16_t *w;
+    G_ENC_EN = 0;                                       /* stock encoder off: we are the FIFO's only writer */
+    G_SDPTR = (uint32_t)hs_sd;                          /* stock re-points it at 6-byte boundaries */
+    if (ht_rk < 0) { ht_cur_fn = 20; ht_take_next(); ht_rk = rk; }   /* the first host frame becomes frame 0 */
+    if (rk != ht_rk) {                                  /* the generator just copied FIFO[ht_rk] into the ring */
+        for (i = 0; i < 12; i++) ht_cur[i] = ht_nxt[i];
+        ht_cur_fn = ht_nxt_fn; G_FN = ht_cur_fn;        /* sync follows the host's frame 0 */
+        if (ht_nxt_null) hot_stat[2]++; else hot_stat[1]++;
+        if (!ht_end && hq_eot && hq_r == hq_w) { ht_end = 1; ht_done = 1; ht_end_blk = tx_blocks; hot_stat[3]++; }
+        ht_take_next();
+        ht_rk = rk;
+    } else if (ht_nxt_null && hq_r != hq_w) ht_take_next();         /* a late frame still makes the next boundary */
+    if (rk < 10) {                                      /* the entry the generator copies at the next boundary */
+        w = G_FIFO + 5 * rk;
+        for (i = 0; i < 4; i++) w[i] = (uint16_t)(ht_nxt[2 * i] << 8 | ht_nxt[2 * i + 1]);
+        w[4] = (uint16_t)(ht_nxt[8] << 8);
+    }
+    if (G_STATE == 4 && ht_cur_fn != 0) {               /* this frame's slow data goes out after its voice */
+        int j = G_SDIDX;
+        if (j <= 57) for (i = 0; i < 3; i++) hs_sd[j + i] = brev8(ht_cur[9 + i]);
+    }
+    if (ht_end) {                                       /* EOT right after the current frame once the ARM's release
+                                                           (CE) is in: no slow-data payload to wait for */
+        uint8_t gs = G_STATE;
+        if (gs >= 1 && gs <= 6) { G_CF = 0; G_D0 = 0; }
+        if (tx_blocks - ht_end_blk > 400u) G_CE = 1;    /* the ARM did not release within 200 ms: end here */
+    }
+}
+
+/* RX: ordered queue of messages to the ARM */
+#define HRQ_N 8
+static uint8_t hrq[HRQ_N][17] DDRBSS, hrq_w DDRBSS, hrq_r DDRBSS;   /* [0] cmd, [1] len, [2..] payload */
+static uint8_t hr_amb[9] DDRBSS, hr_have DDRBSS;
+COLD SMALL static void hr_push(uint8_t cmd, const uint8_t *p, int len)
+{
+    volatile uint8_t *e;                                /* volatile: a variable-length byte loop here gets a SPLOOP the
+                                                           assembler rejects */
+    int i;
+    if ((uint8_t)(hrq_w - hrq_r) >= HRQ_N) { hot_stat[7]++; return; }
+    e = hrq[hrq_w % HRQ_N];
+    e[0] = cmd; e[1] = (uint8_t)len;
+    for (i = 0; i < len; i++) e[2 + i] = p[i];
+    hrq_w++;
+}
+COLD SMALL void hr_voice(const int16_t *s)          /* 72 soft bits (>= 8 = 1), MSB first per MMDVM byte */
+{
+    int i;
+    for (i = 0; i < 9; i++) hr_amb[i] = 0;
+    for (i = 0; i < 72; i++) if (s[i] >= 8) hr_amb[i >> 3] |= (uint8_t)(0x80 >> (i & 7));
+    hr_have = 1;
+}
+COLD SMALL void hr_sd(int fr, uint32_t w, int d3)   /* the slow-data word after the voice frame: emit the frame */
+{
+    uint8_t f[13];
+    uint32_t x;
+    int i;
+    if (!hr_have) return;                               /* late entry: no voice yet */
+    if (fr == 0) { f[10] = 0x55; f[11] = 0x2D; f[12] = 0x16; }
+    else {
+        /* in a stream (D[3] 2/3) stock stored the word bit-reversed per byte and descrambled: undo the XOR */
+        x = (d3 == 2 || d3 == 3) ? (w ^ 0x704F93u)
+            : (uint32_t)brev8((uint8_t)(w >> 16)) << 16 | (uint32_t)brev8((uint8_t)(w >> 8)) << 8 | brev8((uint8_t)w);
+        f[10] = (uint8_t)(x >> 16); f[11] = (uint8_t)(x >> 8); f[12] = (uint8_t)x;
+    }
+    f[0] = 0;
+    for (i = 0; i < 9; i++) f[1 + i] = hr_amb[i];
+    hr_push(0x63, f, 13);
+    hr_have = 0; hot_stat[4]++;
+}
+COLD SMALL void hr_event(int ev, const uint8_t *h)    /* 1 header (41 B), 2 end, 4 lost */
+{
+    uint8_t c[15];
+    int k, i;
+    if (ev == 1) {
+        for (k = 0; k < 3; k++) {
+            c[0] = (uint8_t)(k * 14);
+            for (i = 0; i < 14; i++) c[1 + i] = k * 14 + i < 41 ? h[k * 14 + i] : 0;
+            hr_push(0x64, c, 15);
+        }
+        hr_have = 0; hot_stat[5]++;
+        return;
+    }
+    c[0] = (uint8_t)ev;
+    for (i = 1; i < 13; i++) c[i] = 0;
+    hr_push(0x63, c, 13);
+    hr_have = 0; hot_stat[6]++;
+}
+COLD SMALL static void hr_send(void)
+{
+    const uint8_t *e;
+    if (hrq_r == hrq_w || ipc_quiet < 2) return;
+    e = hrq[hrq_r % HRQ_N];
+    if (mb_send(e[0], e + 2, e[1])) hrq_r++;
+}
+/* hotspot host call in progress (hs_tick, every 4 ms): pull the shared slots into hq, poll the ARM every 20 ms (its
+   keying state machine and refills run on these requests), report the end once the last frame is on air */
+COLD SMALL static void ht_pull(const volatile uint8_t *m, uint32_t ms)
+{
+    uint8_t wr = m[6];
+    int i;
+    if (!m[5]) { hs_active = 0; hq_r = hq_w; return; }      /* the ARM dropped the call (refused or aborted) */
+    while (wr != hs_rd && (uint8_t)(hq_w - hq_r) < HQ_N) {
+        const volatile uint8_t *sl = m + 8 + (hs_rd % 4u) * 12u;
+        for (i = 0; i < 12; i++) hq[hq_w % HQ_N][i] = sl[i];
+        hq_w++; hs_rd++; hs_stat[1]++;
+    }
+    if (wr == hs_rd && m[7]) hq_eot = 1;
+    if (ht_done) {
+        if (ipc_quiet >= 2 && hs_req(ms, 1)) { ht_done = 0; hs_active = 0; hs_stat[4]++; }
+        return;
+    }
+    if (ms - hs_req_ms >= 20u && ipc_quiet >= 2) hs_req(ms, 0);
+}
+
 COLD static void hs_tick(void)
 {
     volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
@@ -1892,17 +2120,22 @@ COLD static void hs_tick(void)
     for (w = 0; w < 10000 && *l1diwc; w++) ;
     if (*(const volatile uint32_t *)m != HS_MAGIC) return;
     t_mode = m[62];
-    if (t_mode || t_tx || t_txq_r != t_txq_w) term_tx_send();
+    hot_mode = t_mode == 2;
+    hot_tap = hot_mode && !(m[61] & 1u);          /* debug: HS[61] bit 0 = stock receiver only (no tap) */
+    if (t_mode == 1 || t_tx || t_txq_r != t_txq_w) term_tx_send();
+    else if (hrq_r != hrq_w) hr_send();
     ms = now_ms();
     if (m[4] != hs_seq_seen) {                    /* new call */
         hs_seq_seen = m[4]; hs_rd = 0; hs_active = m[5];
         hs_play_ms = ms + 60u; hs_stat[0]++; hs_stat[2] = 0; hs_stat[5] = 0;
-        if (hs_active) { t_w = 0; t_pend = 0; t_sig = 0; t_new = 1; term_call = 1; term_stat[0]++; }
+        if (hs_active && t_mode == 2) { hq_r = hq_w; hq_eot = 0; }
+        else if (hs_active) { t_w = 0; t_pend = 0; t_sig = 0; t_new = 1; term_call = 1; term_stat[0]++; }
         hs_req(ms, 0);
         return;
     }
     if (term_call == 2 && (int32_t)(ms - t_end_ms) > 2000) term_call = 0;   /* band A never ran term_dec */
     if (!hs_active) return;
+    if (t_mode == 2) { ht_pull(m, ms); return; }
     wr = m[6];
     avail = (uint8_t)(wr - hs_rd);
     if ((int32_t)(ms - hs_play_ms) >= 0) {
@@ -1927,6 +2160,13 @@ COLD static void hs_tick(void) {}
 COLD static void term_tx_tap(int dv) { (void)dv; }
 volatile int term_call;
 int term_dec(void *st, void *out) { (void)st; (void)out; return 0; }
+volatile int hot_mode, hot_tap;
+void hr_voice(const int16_t *s) { (void)s; }
+void hr_sd(int fr, uint32_t w, int d3) { (void)fr; (void)w; (void)d3; }
+void hr_event(int ev, const uint8_t *h) { (void)ev; (void)h; }
+static int ht_keyup(void) { return 0; }
+static void ht_block(void) {}
+static uint8_t ht_on;
 #endif
 
 static const char tx_buzz[49] = {0,1,1,1,0,0,0,0,1,1,0,1,0,0,0,0,0,0,1,1,0,1,1,1,1,0,1,1,1,0,1,0,0,1,0,0,1,1,1,1,1,1,0,0,0,1,1,0,1};
@@ -2353,6 +2593,8 @@ COLD static void tx_common(int16_t *out, int dv)
         tx_blocks = 0; tx_peak = 0; tx_bursts = 0; tx_amp_used = 0; tx_clamped = 0; tx_dmr_peak = 0; tx_dc = 0; tx_hpc_s = 0; tx_bal = 0; tx_bal_sum = 1 << 30; tx_rel = 0; tx_after = 0; tx_rel_back = 0;
         tx_dv = dv;
         tx_on = tx_n <= TX_SWEEP && ((TX_MODES >> dv) & 1);
+        if (!dv || !ht_keyup()) ht_on = 0;
+        else tx_on = 0;                             /* MMDVM hotspot host key-up: stock D-STAR carries host frames */
         {
             uint32_t dst = TX_DST, src = TX_SRC, flco = TX_FLCO, cc = 1;
             tx_slot = TX_SLOT;
@@ -2435,6 +2677,7 @@ COLD static void tx_common(int16_t *out, int dv)
     tx_last_tsc = now;
     tx_blocks++;
     term_tx_tap(dv);
+    if (ht_on && dv) ht_block();
 #ifdef TX_TAIL
     tail_rec(out);
 #endif

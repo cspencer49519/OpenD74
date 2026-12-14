@@ -87,7 +87,8 @@ dmr_hook.elf: $(OBJS) link.ld
 image: dmr_hook.elf
 	@mkdir -p $(dir $(IMAGE))
 	$(PY) $(ROOT)/tools/dsp_patch.py $(STOCK) dmr_hook.elf $(IMAGE) \
-	    --callp 11804c54=dmr_hook --callp 1180b790=dmr_hook --callp 11814ec0=dmr_txpack --callp 1180bb34=dstar_dec_a $(TXCALLP)
+	    --callp 11804c54=dmr_hook --callp 1180b790=dmr_hook --callp 11814ec0=dmr_txpack --callp 1180bb34=dstar_dec_a \
+	    --callp 118115cc=hr_hdr_w --callp 11800498=hr_end_w --callp 11801880=hr_loss_w $(TXCALLP)
 	$(PY) $(ROOT)/tools/thd74flash.py flashseg --segment DATA_00E0 --image $(IMAGE) | head -1
 
 clean:

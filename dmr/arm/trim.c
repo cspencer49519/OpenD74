@@ -38,8 +38,8 @@
 #define BAND_CLASS(b) (*(volatile uint8_t *)(0xC235D3C8u + (b) * 0x14u + 2u))   /* 0 FM, 3 DV, 2 DR */
 
 /* settings 0x10EC: {u8 sel, u8 ~sel, s16 learned Hz (0x7FFF = none)}. sel bits 0..5: 0 = Auto, 1..41 = -1000 +
-   (n-1)*50 Hz; menu 997 "Hotspot / Terminal": bit 7 = DMR Simplex, bit 6 = MMDVM Terminal (the settings page has no
-   other free bytes) */
+   (n-1)*50 Hz; menu 997 "Hotspot / Terminal": bits 7..6 = 00 DMR Duplex,
+   10 DMR Simplex, 01 MMDVM Terminal, 11 MMDVM Hotspot (the settings page has no other free bytes) */
 #define TRIM_ADDR  0x10ECu
 #define TRIM_NOPT  42
 #define TRIM_STEP  50
@@ -47,6 +47,7 @@
 #define SEL_TRIM   0x3Fu
 #define SEL_SIMPLEX 0x80u
 #define SEL_TERM    0x40u
+#define SEL_HS      0xC0u
 typedef struct { uint8_t sel, nsel; int16_t learned; } trim_set_t;
 
 static void trim_read(trim_set_t *t)
@@ -104,7 +105,8 @@ static int digital_keyup(void)
 
 uint32_t tx_trim_used;                          /* last applied trim (debug: ZR) */
 static uint8_t tx_lamp;
-extern uint8_t rf_inhibit, rf_blocked;           /* mmdvm.c: terminal-mode TX with the transmitter off */
+extern uint8_t rf_inhibit, rf_blocked;
+void mmdvm_tx_off(void);                         /* mmdvm.c: hotspot TX latch */           /* mmdvm.c: terminal-mode TX with the transmitter off */
 void tx_freq(uint32_t hz, uint32_t band)        /* replaces bl c00632c4 @ 0xC00C561E (TX on) */
 {
     int dig;
@@ -119,6 +121,7 @@ void tx_off(void)                               /* replaces bl c00c5898 @ 0xC00C
 {
     TX_OFF();
     rf_inhibit = 0;
+    mmdvm_tx_off();
     if (tx_lamp) { tx_lamp = 0; LAMP_REQUEST(0, 0); }
 }
 
@@ -133,25 +136,34 @@ void trim_set(uint32_t v)
 }
 
 /* ---- menu item 205 "Hotspot / Terminal" (997): list editor 131: DMR Duplex (walk the repeater) / DMR Simplex
-   (blind wake-up) / MMDVM Terminal (mmdvm.c: D-STAR to and from an MMDVM host on USB/Bluetooth, transmitter off) ---- */
-uint32_t dmr_simplex(void) { trim_set_t t; trim_read(&t); return (t.sel & SEL_SIMPLEX) ? 1u : 0u; }
-uint32_t term_setting(void) { trim_set_t t; trim_read(&t); return (t.sel & SEL_TERM) ? 1u : 0u; }
-uint32_t hs_get(void)
+   (blind wake-up) / MMDVM Terminal (mmdvm.c: D-STAR to and from an MMDVM host on USB/Bluetooth, transmitter off) /
+   MMDVM Hotspot (mmdvm.c: the same host link with the transmitter on: band A is the host's D-STAR RF side) ---- */
+static uint32_t hs_val(uint8_t sel)
+{
+    sel &= SEL_HS;
+    return sel == SEL_HS ? 3u : sel == SEL_TERM ? 2u : sel == SEL_SIMPLEX ? 1u : 0u;
+}
+uint32_t dmr_simplex(void) { trim_set_t t; trim_read(&t); return hs_val(t.sel) == 1u; }
+uint32_t term_setting(void)                     /* 0 off, 1 MMDVM Terminal, 2 MMDVM Hotspot */
 {
     trim_set_t t;
+    uint32_t v;
     trim_read(&t);
-    return (t.sel & SEL_TERM) ? 2u : (t.sel & SEL_SIMPLEX) ? 1u : 0u;
+    v = hs_val(t.sel);
+    return v >= 2u ? v - 1u : 0u;
 }
+uint32_t hs_get(void) { trim_set_t t; trim_read(&t); return hs_val(t.sel); }
 void hs_set(uint32_t v)
 {
+    static const uint8_t bits[4] = { 0, SEL_SIMPLEX, SEL_TERM, SEL_HS };
     trim_set_t t;
     trim_read(&t);
-    t.sel = (uint8_t)((t.sel & SEL_TRIM) | (v == 1 ? SEL_SIMPLEX : 0u) | (v == 2 ? SEL_TERM : 0u));
+    t.sel = (uint8_t)((t.sel & SEL_TRIM) | bits[v & 3u]);
     trim_write(&t);
-    mmdvm_term_update(v == 2);
+    mmdvm_term_update(term_setting());
 }
 #define T1_HS 0x7100
-__attribute__((aligned(4))) const int16_t hs_opts[3] = { T1_HS, T1_HS + 1, T1_HS + 2 };
+__attribute__((aligned(4))) const int16_t hs_opts[4] = { T1_HS, T1_HS + 1, T1_HS + 2, T1_HS + 3 };
 
 #define T1_OURS 0x7000
 __attribute__((aligned(4))) const int16_t trim_opts[TRIM_NOPT] = {
@@ -173,7 +185,7 @@ __asm__(
     "    .incbin \"" MENU_SRC "\", 0x3ed5c, 2600\n"
     "    .byte 0, 41, 0, 0x5f\n"
     "    .word trim_get, trim_set, 0, trim_opts\n"
-    "    .byte 0, 2, 0, 0x5f\n"
+    "    .byte 0, 3, 0, 0x5f\n"
     "    .word hs_get, hs_set, 0, hs_opts\n"
     "    .text\n");
 
@@ -205,8 +217,9 @@ void t1_text(char *dst, int idx)
 {
     char t[20], *p = t;
     int i;
-    if (idx >= T1_HS && idx <= T1_HS + 2) {
-        const char *s = idx == T1_HS ? "DMR Duplex" : idx == T1_HS + 1 ? "DMR Simplex" : "MMDVM Terminal";
+    if (idx >= T1_HS && idx <= T1_HS + 3) {
+        static const char *const hs_txt[4] = { "DMR Duplex", "DMR Simplex", "MMDVM Terminal", "MMDVM Hotspot" };
+        const char *s = hs_txt[idx - T1_HS];
         for (i = 0; i < 20; i++) { dst[i] = *s; if (*s) s++; }
         return;
     }

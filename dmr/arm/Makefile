@@ -72,14 +72,15 @@ BEEP_PATCHES = --ptr c011a144=beep_on:c00c2d21 --ptr c011a148=beep_off:c00c2d33
 # frames (E0 len cmd ...) out of each received chunk and passes the CAT bytes on to c00c25e2
 MMDVM_PATCHES = --bl c008f3be=mmdvm_com:c00c25e2 \
 	--bl c00c3406=term_tx_prep:c00c55de --bl c00c399c=term_tx_step:c00c56c8 --bl c00c39d8=term_tx_step:c00c56c8 \
-	--bl c00c5702=term_pa_on:c00632cc
+	--bl c00c5702=term_pa_on:c00632cc \
+	--bl c00f0aa6=hs_txcfg:c00ecd30 --bl c00f0aaa=hs_txhdr:c00ecfe8
 # terminal-mode TX with the transmitter off (mmdvm.c, research/rf_off_tx.md): TX prepare (handler 17), the state-8/9
 # step dispatcher calls and the PA-on call go through mmdvm.c; with mmdvm_term off they call the stock functions
 # version shown on the radio (version.c): version getter c006a72c -> ldr r3,[pc,#0]; bx r3; .word fw_version
 VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730=fw_version:24092500 \
-	--bytes c00000a0=56302e303462202020202020202020:56312e31312e303030202020202020 \
+	--bytes c00000a0=56302e303562202020202020202020:56312e31312e303030202020202020 \
 	--bl c002b0d2=stock_version:c0027a50 --bl c00b6200=stock_version:c0027a50
-# (header version field "V1.11.000" -> "V0.04b": bootloader "Current Version" + update-protocol compare;
+# (header version field "V1.11.000" -> "V0.05b": bootloader "Current Version" + update-protocol compare;
 #  CAT FV and c00b6200 keep reading "V1.11.000" through stock_version)
 # dual D-STAR receive, as the TH-D75 (research/dual_dstar.md): the stock DSP already runs a D-STAR receiver and an
 # AMBE decoder per band and mixes both; only these UI-task checks keep the second band out of DV/DR. DV is allowed

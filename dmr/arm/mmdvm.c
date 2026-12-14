@@ -58,11 +58,12 @@ uint32_t mmdvm_cnt[12];                         /* debug: frames, cmds, acks, na
  *   +8 6 x 9-byte AMBE slots (slot = wr % 6), MMDVM byte order.
  * The DSP keeps its read count to itself and asks for more with class 0 cmd 0x61 {seq, rd} (hook.c). */
 uint8_t mmdvm_term;                             /* terminal mode in effect (menu 997 or mmdvm_term_force) */
-uint8_t mmdvm_term_force;                       /* debug/tests: poke 1 to force terminal mode without the menu */
+uint8_t mmdvm_hot;                              /* hotspot mode in effect (menu 997 or mmdvm_term_force) */
+uint8_t mmdvm_term_force;                       /* debug/tests: poke 1 (terminal) or 2 (hotspot) to force a mode */
 #define HS ((volatile uint8_t *)0x80001F40u)
 #define HS_MAGIC 0x53484D4Du                   /* "MMHS" */
 #define FIFO_N 256u
-static uint8_t fifo[FIFO_N][9];
+static uint8_t fifo[FIFO_N][12];                 /* MMDVM DSTAR_DATA: 9 AMBE + 3 slow data */
 static volatile uint16_t fifo_wr, fifo_rd;     /* wr: Com task, rd: DSP-control task */
 static volatile uint8_t term_eot_pending;
 static uint8_t hs_seq, hs_wr;
@@ -80,12 +81,14 @@ static void term_header(const uint8_t *h)
     HS[4] = ++hs_seq;
     HS[5] = 1;
 }
+static uint8_t hs_quiet;                        /* hotspot: DSP polls since the last host frame */
 static void term_frame(const uint8_t *p)
 {
     unsigned i;
     if ((uint16_t)(fifo_wr - fifo_rd) >= FIFO_N) { mmdvm_cnt[9]++; return; }
-    for (i = 0; i < 9; i++) fifo[fifo_wr % FIFO_N][i] = p[i];
+    for (i = 0; i < 12; i++) fifo[fifo_wr % FIFO_N][i] = p[i];
     fifo_wr++;
+    hs_quiet = 0;
     mmdvm_cnt[8]++;
 }
 /* DSP-control task: class 0 cmd 0x61 {seq, rd} */
@@ -140,6 +143,7 @@ void mmdvm_tx_frame(const volatile uint8_t *d)
     tx_out(CMD_DSTAR_DATA, d + 1, 12);
 }
 
+static void hs_service(const volatile uint8_t *d);
 uint8_t mmdvm_dsp_stat[8];                     /* last 0x61 payload: seq, rd, end, underruns, checksum */
 void mmdvm_dsp_req(const volatile uint8_t *d)
 {
@@ -147,19 +151,25 @@ void mmdvm_dsp_req(const volatile uint8_t *d)
     unsigned i;
     mmdvm_cnt[11]++;
     for (i = 0; i < 8; i++) mmdvm_dsp_stat[i] = d[i];
+    if (mmdvm_hot) hs_service(d);               /* hotspot: keying state machine (task 0xF) */
     if (d[2]) { if (seq == hs_seq) HS[5] = 0; return; }       /* DSP finished the call */
     if (seq != hs_seq || !HS[5]) return;
-    while ((uint8_t)(hs_wr - rd) < 6 && fifo_rd != fifo_wr) {
-        volatile uint8_t *slot = HS + 8 + (hs_wr % 6) * 9;
-        for (i = 0; i < 9; i++) slot[i] = fifo[fifo_rd % FIFO_N][i];
-        fifo_rd++;
-        HS[6] = ++hs_wr;
-        mmdvm_cnt[10]++;
+    {
+        unsigned nslot = mmdvm_hot ? 4u : 6u, size = mmdvm_hot ? 12u : 9u;   /* hotspot slots carry slow data */
+        while ((uint8_t)(hs_wr - rd) < nslot && fifo_rd != fifo_wr) {
+            volatile uint8_t *slot = HS + 8 + (hs_wr % nslot) * size;
+            for (i = 0; i < size; i++) slot[i] = fifo[fifo_rd % FIFO_N][i];
+            fifo_rd++;
+            HS[6] = ++hs_wr;
+            mmdvm_cnt[10]++;
+        }
     }
     if (term_eot_pending && fifo_rd == fifo_wr) HS[7] = 1;
 }                          /* debug: frames, cmds, acks, naks, bad, cat bytes, lb frames, replays */
 
 static uint8_t out[260];
+static void hs_header(const uint8_t *h);
+static int hs_busy(void);
 
 /* debug traffic log (read with thd74dbg peek): 8-byte entries {dir (0 host->radio, 1 radio->host), port, cmd, len,
    RX/TX flag 0xC235D580 (2 = transmitting), b0, b1, run count}; runs of the same dir+cmd (voice data) are collapsed
@@ -241,8 +251,9 @@ static void frame(unsigned port, const uint8_t *f, unsigned len)
         /* as the TH-D75 (research/mmdvm_modem.md: E0 0A 01 01 01 tx 7F 00 00 00): in terminal mode the state is always
            D-Star (BlueDV Connect never sends SET_MODE and holds its network audio while the modem reads idle) and the
            space at most 127 (a host may read the byte as signed) */
-        uint16_t space = mmdvm_term ? (uint16_t)(FIFO_N - (uint16_t)(fifo_wr - fifo_rd)) : (uint16_t)(LB_MAX - lb_n);
-        uint8_t s[7] = { MODE_DSTAR_BIT, mmdvm_term ? 1u : st_mode, (uint8_t)(st_tx ? 0x01 : 0x00),
+        uint8_t on = mmdvm_term || mmdvm_hot;
+        uint16_t space = on ? (uint16_t)(FIFO_N - (uint16_t)(fifo_wr - fifo_rd)) : (uint16_t)(LB_MAX - lb_n);
+        uint8_t s[7] = { MODE_DSTAR_BIT, on ? 1u : st_mode, (uint8_t)((st_tx || hs_busy()) ? 0x01 : 0x00),
                          (uint8_t)(space > 127 ? 127 : space), 0, 0, 0 };
         send(port, CMD_GET_STATUS, s, sizeof s);
         break;
@@ -261,17 +272,18 @@ static void frame(unsigned port, const uint8_t *f, unsigned len)
     case CMD_DSTAR_HDR:
         if (n != 41) break;
         if (mmdvm_term) { term_header(p); break; }
+        if (mmdvm_hot) { hs_header(p); break; }
         for (i = 0; i < 41; i++) lb_hdr[i] = p[i];
         lb_have_hdr = 1; lb_n = 0;
         break;
     case CMD_DSTAR_DATA:
         if (n < 12) break;
-        if (mmdvm_term) { term_frame(p); break; }
+        if (mmdvm_term || mmdvm_hot) { term_frame(p); break; }
         if (lb_n < LB_MAX) { for (i = 0; i < 12; i++) lb_fr[lb_n][i] = p[i]; lb_n++; mmdvm_cnt[6]++; }
         break;
     case CMD_DSTAR_LOST:
     case CMD_DSTAR_EOT:
-        if (mmdvm_term) { term_eot_pending = 1; break; }
+        if (mmdvm_term || mmdvm_hot) { term_eot_pending = 1; break; }
         if (lb_have_hdr || lb_n) loopback_replay(port);
         break;
     default:
@@ -309,8 +321,8 @@ void mmdvm_com(uint8_t *m)
         }
     }
     mmdvm_cnt[5] += k;
-    *(volatile uint32_t *)HS = HS_MAGIC;            /* terminal-mode flag for the DSP (refreshed on host traffic) */
-    HS[62] = mmdvm_term;
+    *(volatile uint32_t *)HS = HS_MAGIC;            /* mode flag for the DSP (refreshed on host traffic) */
+    HS[62] = mmdvm_term ? 1u : mmdvm_hot ? 2u : 0u;
     if (k) { *(uint16_t *)m = (uint16_t)k; CAT_LINEBUF(m); }
 }
 
@@ -335,6 +347,8 @@ void mmdvm_com(uint8_t *m)
 #define TERM_SUB   20u
 
 uint8_t rf_inhibit, rf_blocked, term_txups;
+uint8_t hs_tx;                                  /* hotspot: the current TX is a host call (term_tx_prep .. tx_off) */
+static volatile uint8_t hs_this_tx;             /* set by hs_txcfg (radio task) for a key-up we injected */
 uint32_t term_setting(void);                    /* trim.c: menu 997 = MMDVM Terminal */
 void mmdvm_term_update(uint32_t set);           /* below */
 static uint8_t term_live;
@@ -345,6 +359,8 @@ void term_tx_prep(void)                         /* replaces bl c00c55de in handl
     mmdvm_term_update(term_setting());          /* the menu setting itself decides, not a cached copy (trim.c tx_freq
                                                    reads settings in this task the same way) */
     rf_inhibit = (mmdvm_term && TXP[5] == 2u) ? 1u : 0u;   /* DV/DR key-ups only (FM transmits), as the TH-D75 */
+    hs_tx = (mmdvm_hot && hs_this_tx && TXP[5] == 2u) ? 1u : 0u;   /* hotspot: this key-up carries a host call */
+    HS[63] = hs_tx;                             /* the DSP feeds the host frames to the DV generator (hook.c) */
     if (!rf_inhibit) { TX_PREP(); return; }
     term_live = 0; term_txups++;
     SUBMPU_REQ(1, 1);
@@ -368,14 +384,172 @@ void term_pa_on(void)                           /* replaces bl c00632cc in c00c5
     PA_ON();
 }
 
-/* UI task (menu 997 commit, trim_poll after each redraw pass): menu setting -> mmdvm_term and the DSP's copy (HS[62];
-   the DSP forwards mic frames only while it is set) */
+/* UI task (menu 997 commit, trim_poll after each redraw pass): menu setting (0 off, 1 terminal, 2 hotspot) ->
+   mmdvm_term / mmdvm_hot and the DSP's copy HS[62] (same values; the DSP forwards mic frames only in terminal mode) */
 void mmdvm_term_update(uint32_t set)
 {
-    uint8_t v = (set || mmdvm_term_force) ? 1u : 0u;
-    if (v == mmdvm_term && *(volatile uint32_t *)HS == HS_MAGIC && HS[62] == v) return;
-    mmdvm_term = v;
-    if (!v) HS[5] = 0;                          /* stop a playback in progress */
+    uint8_t v = (uint8_t)(mmdvm_term_force ? mmdvm_term_force : set);
+    if (v > 2u) v = 0;
+    if (v == HS[62] && *(volatile uint32_t *)HS == HS_MAGIC && mmdvm_term == (v == 1u) && mmdvm_hot == (v == 2u)) return;
+    if (v != 1u) HS[5] = 0;                     /* stop a playback in progress */
+    mmdvm_term = v == 1u;
+    mmdvm_hot = v == 2u;
     *(volatile uint32_t *)HS = HS_MAGIC;
     HS[62] = v;
+}
+
+/* ---- MMDVM hotspot (menu 997 = MMDVM Hotspot; research/hotspot_arm.md, hotspot_dsp.md): band A is the host's
+ * D-STAR RF side, transmitter ON.
+ * Host -> RF: DSTAR_HEADER starts a ring call (as terminal mode, 4 x 12-byte slots) and arms a key-up; the DSP's
+ * first poll (class 0 cmd 0x61, task 0xF) presses PTT through the stock key flow (as walk.c), so every stock check
+ * (band edge, TX inhibit, lock, TOT) applies. The key-up's header build (radio task) takes the host header and drops
+ * the TX message / GPS / DSQ code; the DSP replaces the encoder's frames and slow data with the host's. The DSP
+ * reports the last frame on air (0x61 end) and we release PTT; host silence (1 s) or a TX that ends under us (TOT,
+ * the user's PTT release) ends or aborts the call.
+ * RF -> host: the DSP sends band A's received header (cmd 0x64, 3 chunks), frames, end and loss (cmd 0x63). ---- */
+#define PTT_BAND      ((uint32_t (*)(void))0xC00AAA7Fu)   /* radio band index: 1 = A, 2 = B (& 1 as walk.c) */
+#define HB_A          1u                                    /* band A in the radio task's per-band arrays */
+#define BAND_CLASS(b) (*(volatile uint8_t *)(0xC235D3C8u + (b) * 0x14u + 2u))   /* by display band 0 = A: 0 FM, 3 DV, 2 DR */
+#define SM1           (*(volatile uint16_t *)0xC235CB12u)
+#define PTT_STATE(b)  (*(volatile uint8_t *)(0xC235D6B4u + (b) * 8u + 4u))
+#define DV_SUB(b)     (*(volatile uint16_t *)(0xC235D714u + (b) * 8u))
+#define KEYREC_PTT    (*(volatile uint8_t *)0xC235A221u)     /* key flow: last state of key 0x19 */
+#define GPIO01_IN     (*(volatile uint32_t *)0x01E26020u)    /* GP0[7] = PTT button, 0 = pressed */
+#define DSTAR_ST(b)   ((volatile uint8_t *)(0xC2358220u + (b) * 0x44u))
+#define TX_HDR_W      ((volatile uint8_t *)0x80000644u)
+#define CFG_BUILD     ((void (*)(void))0xC00ECD31u)
+#define HDR_BUILD     ((void (*)(void))0xC00ECFE9u)
+#define KEY_FLOW      ((int (*)(void *))0xC0098587u)
+enum { HSS_IDLE, HSS_REQ, HSS_KEYING, HSS_ON_AIR, HSS_ABORT };
+static uint8_t hs_hdr[41], hs_state, hs_wait, hs_eotwait;
+static volatile uint8_t hs_keying;
+uint32_t hs_cnt[8];                             /* debug: headers, key-ups, on air, released, refused, key-up timeouts,
+                                                   aborts, silence ends */
+static void inject_ptt(int state)               /* as walk.c */
+{
+    struct { uint16_t src, dst; uint32_t ev; uint16_t rsv, len; uint8_t key, st, pad[2]; } m;
+    m.src = 0x0C; m.dst = 0x210; m.ev = 0x00C01202u; m.rsv = 0; m.len = 4;
+    m.key = 0x19; m.st = (uint8_t)state; m.pad[0] = m.pad[1] = 0;
+    KEY_FLOW(&m);
+}
+static int hs_busy(void) { return hs_state == HSS_KEYING || hs_state == HSS_ON_AIR; }
+static void hs_abort(void)
+{
+    if (hs_state == HSS_ON_AIR || hs_state == HSS_KEYING) { hs_keying = 0; inject_ptt(0); }   /* never leave it keyed
+                                                   (an idle radio ignores the release) */
+    hs_state = HSS_ABORT; HS[5] = 0; hs_cnt[6]++;
+}
+
+/* Com task: DSTAR_HEADER in hotspot mode */
+static void hs_header(const uint8_t *h)
+{
+    unsigned i;
+    hs_cnt[0]++;
+    if (hs_state != HSS_IDLE && hs_state != HSS_ABORT) return;   /* a call is still on air: ignore */
+    for (i = 0; i < 41; i++) hs_hdr[i] = h[i];
+    hdr_crc(hs_hdr);
+    fifo_rd = fifo_wr;
+    term_eot_pending = 0;
+    hs_quiet = 0; hs_wait = 0; hs_eotwait = 0;
+    hs_wr = 0;
+    HS[6] = 0; HS[7] = 0;
+    *(volatile uint32_t *)HS = HS_MAGIC;
+    hs_state = HSS_REQ;
+    HS[4] = ++hs_seq;                           /* the DSP polls (0x61) at once: hs_service keys up */
+    HS[5] = 1;
+}
+
+/* task 0xF, every DSP poll of a hotspot call (~20 ms) */
+static void hs_service(const volatile uint8_t *d)
+{
+    int idle = PTT_STATE(HB_A) == 0 && DV_SUB(HB_A) < 3;
+    int tx = PTT_STATE(HB_A) == 2 && DV_SUB(HB_A) == 3;
+    if (d[0] != hs_seq) return;
+    switch (hs_state) {
+    case HSS_REQ:
+        if ((PTT_BAND() & 1u) != HB_A || BAND_CLASS(0) != 3u || !idle || !(SM1 == 5 || SM1 == 6)
+            || !((GPIO01_IN >> 7) & 1u)) { hs_cnt[4]++; hs_abort(); break; }
+        if (KEYREC_PTT) inject_ptt(0);          /* key record still "pressed" after a TOT: resync */
+        hs_keying = 1; hs_wait = 0;
+        inject_ptt(1);
+        hs_state = HSS_KEYING; hs_cnt[1]++;
+        break;
+    case HSS_KEYING:
+        if (tx) { hs_state = HSS_ON_AIR; hs_quiet = 0; hs_eotwait = 0; hs_cnt[2]++; break; }
+        if (++hs_wait > 10) { hs_cnt[5]++; hs_abort(); }   /* the UI refused */
+        break;
+    case HSS_ON_AIR:
+        if (!tx) { hs_abort(); break; }                          /* TOT, the user's PTT, a TX error */
+        if (d[2]) { inject_ptt(0); hs_state = HSS_IDLE; hs_cnt[3]++; break; }   /* last frame on air */
+        if (!term_eot_pending) {
+            if (++hs_quiet >= 50) { term_eot_pending = 1; hs_cnt[7]++; }       /* host silent for 1 s */
+        } else if (++hs_eotwait > 100) hs_abort();                             /* no end from the DSP in 2 s */
+        break;
+    default:
+        break;
+    }
+}
+
+/* radio task 0xE, key-up header build (replaces bl c00ecd30 @ c00f0aa6): for our key-up, no TX message, GPS or
+   DSQ code (the struct is rebuilt on every key-up) */
+void hs_txcfg(void)
+{
+    volatile uint8_t *st = DSTAR_ST(PTT_BAND() & 1u);
+    hs_this_tx = 0;
+    if (hs_keying && (PTT_BAND() & 1u) == HB_A && st[0x22] != 0) {
+        hs_keying = 0; hs_this_tx = 1;
+        st[0x23] = 0x5F; st[0x21] = 0x5F; st[0x1C] = 0;
+    }
+    CFG_BUILD();
+}
+/* (replaces bl c00ecfe8 @ c00f0aaa): the host's header for our key-up (sent as the host made it, CRC recomputed) */
+void hs_txhdr(void)
+{
+    unsigned i;
+    HDR_BUILD();
+    if (hs_this_tx) for (i = 0; i < 41; i++) TX_HDR_W[i] = hs_hdr[i];
+}
+/* trim.c tx_off (back to RX) */
+void mmdvm_tx_off(void) { hs_tx = 0; HS[63] = 0; }
+
+/* task 0xF: band A RF -> host. The header normally comes from the DSP (cmd 0x64, the RF header that passed its CRC);
+   if the stock receiver only gets it later (late entry: header rebuilt from slow data, A4 kind 4), the ARM sends the
+   one in band A's header slot once per call. */
+static uint8_t rx_hdr[41], rx_hdr_sent;
+uint32_t hs_rxev[10];                           /* debug: A0 v0, A0 v1 (late entry), A4 kind 0, A4 kind 4, A1, A2,
+                                                   DSP headers sent, slot headers sent, AF (header CRC status) != 0,
+                                                   AC (sync failed) */
+void mmdvm_rx_hdr(const volatile uint8_t *d)    /* cmd 0x64 {offset, 14 bytes} */
+{
+    unsigned off = d[0], i;
+    if (!mmdvm_hot || off > 28u) return;
+    for (i = 0; i < 14 && off + i < 41; i++) rx_hdr[off + i] = d[1 + i];
+    if (off == 28u && !rx_hdr_sent) { tx_out(CMD_DSTAR_HDR, rx_hdr, 41); rx_hdr_sent = 1; hs_rxev[6]++; }
+}
+void mmdvm_rx_frame(const volatile uint8_t *d)  /* cmd 0x63 {flags: 2 end, 4 lost; 9 AMBE, 3 slow data} */
+{
+    if (!mmdvm_hot) return;
+    if (d[0] & 6u) rx_hdr_sent = 0;
+    if (d[0] & 2u) tx_out(CMD_DSTAR_EOT, d, 0);
+    else if (d[0] & 4u) tx_out(CMD_DSTAR_LOST, d, 0);
+    else tx_out(CMD_DSTAR_DATA, d + 1, 12);
+}
+void mmdvm_rx_event(uint32_t h, const volatile uint8_t *d)   /* class 4 (band A) DSP events */
+{
+    uint8_t cmd = (uint8_t)(h >> 8), len = (uint8_t)(h >> 24);
+    unsigned i;
+    if (!mmdvm_hot || hs_tx || RXTX == 2u) return;
+    if (cmd == 0xA0 && len == 1) { hs_rxev[d[0] ? 1 : 0]++; rx_hdr_sent = 0; }   /* frame sync: a new call */
+    else if (cmd == 0xA4 && len == 1 && (d[0] == 0 || d[0] == 4)) {
+        hs_rxev[d[0] ? 3 : 2]++;
+        if (!rx_hdr_sent) {
+            uint8_t hd[41];
+            for (i = 0; i < 41; i++) hd[i] = ((const volatile uint8_t *)0x80000C10u)[i];
+            tx_out(CMD_DSTAR_HDR, hd, 41);
+            rx_hdr_sent = 1; hs_rxev[7]++;
+        }
+    } else if (cmd == 0xA1 && len == 0) hs_rxev[4]++;
+    else if (cmd == 0xA2 && len == 0) hs_rxev[5]++;
+    else if (cmd == 0xAF && len >= 1 && d[0]) hs_rxev[8]++;
+    else if (cmd == 0xAC) hs_rxev[9]++;
 }

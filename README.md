@@ -44,7 +44,7 @@ segments, and the radio keeps every stock feature.
 | M17 | yes | yes | Codec2 3200 |
 | P25 Phase 1 | yes, caller ID + talkgroup | yes (group / unit call) | IMBE |
 | POCSAG pager | yes, as APRS-style messages | no | – |
-| D-STAR | stock, **on both bands at once** (as the TH-D75) | stock; **MMDVM terminal mode** (as the TH-D75) | stock |
+| D-STAR | stock, **on both bands at once** (as the TH-D75) | stock; **MMDVM terminal and hotspot modes** (as the TH-D75) | stock |
 | FM, APRS | stock | stock | stock |
 
 
@@ -55,6 +55,10 @@ Also included:
 - **MMDVM terminal mode, as the TH-D75's Reflector Terminal Mode.** The radio acts as an MMDVM modem on USB or
   Bluetooth for BlueDV or MMDVMHost: D-STAR from the reflector plays on band A, and PTT sends your voice to the host
   with the transmitter **off** (menu 997). See [MMDVM terminal mode](#mmdvm-terminal-mode-bluedv-mmdvmhost).
+- **MMDVM hotspot mode, as the TH-D75's DV Gateway hotspot.** The same USB/Bluetooth modem link with the transmitter
+  **on**: band A becomes the RF side of a D-STAR hotspot. Calls from the host go out on band A's frequency (the radio
+  keys up by itself), and D-STAR heard on band A goes to the host (menu 997). See
+  [MMDVM hotspot mode](#mmdvm-hotspot-mode).
 - **Per-channel receive modes.** Each channel listens only for what it is meant for: a memory name prefix or the UR
   call picks the mode.
 - **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
@@ -62,7 +66,7 @@ Also included:
 - **Menu items** for DMR ID, NXDN ID, Pager RIC, Digital TX Trim, Hotspot / Terminal and P25 NAC (Configuration → System
   993–998); menu 991
   shows the OpenD74
-  version (V0.04b, also shown as "Current Version" in programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
+  version (V0.05b, also shown as "Current Version" in programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
 - **SD-card logs:** last-heard and received pages, as CSV.
 - **A full-screen power-on logo**, replaceable with any 240 × 180 image.
@@ -115,6 +119,13 @@ from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are b
       <br>MMDVM TERMINAL</sub></td>
     <td align="center"><img src="docs/images/term_rx.png" width="240"><br><sub><b>Host call</b> playing on band A
       <br>(test header from <code>tools/mmdvm_test.py</code>)</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/menu_hotspot.png" width="240"><br><sub><b>Menu 997</b>: MMDVM Hotspot
+      <br>turns hotspot mode on</sub></td>
+    <td align="center"><img src="docs/images/hot_main.png" width="240"><br><sub><b>Hotspot mode</b>: band A in DV,
+      <br>the UR line reads MMDVM HOTSPOT</sub></td>
+    <td></td>
   </tr>
 </table>
 
@@ -173,6 +184,11 @@ from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are b
 - **MMDVM terminal mode is D-STAR only, and new.** Tested with BlueDV Connect (Android, Bluetooth) and DroidStar
   (macOS, USB); BlueDV for Windows and MMDVMHost are not tested yet. While 997 =
   MMDVM Terminal, DV/DR key-ups never go on the air, including APRS/D-PRS beacons sent in DV.
+- **MMDVM hotspot mode is D-STAR only, and new.** So far it is tested only with `tools/mmdvm_test.py` as the host.
+  MMDVMHost / Pi-Star / WPSD with the D74 as their modem should work, but are untested. It needs band A in **DV**
+  (not DR). A call that starts within about 0.2 s of the hotspot's own transmission ending (for example a reflector
+  echo) is caught by late entry, while the receiver is still turning around: the host gets its header only from the
+  slow data. Later calls arrive with their header.
 - **Only one voice call at a time** in our modes. During an M17 call, DMR/YSF/NXDN voice on the other band is detected but not
   decoded until the call ends.
 - **The DSP is close to its limits.** CPU and memory are nearly full (see `research/ROADMAP.md` §5).
@@ -258,8 +274,9 @@ under **Menu → Configuration → System**:
 - **994 NXDN ID**;
 - **995 Pager RIC**: only pages to this RIC pop up; 0 shows all;
 - **996 Digital TX Trim**: see [Known issues](#known-issues);
-- **997 Hotspot / Terminal**: **DMR Duplex** (the default), **DMR Simplex** (see below) or **MMDVM Terminal** (see
-  [MMDVM terminal mode](#mmdvm-terminal-mode-bluedv-mmdvmhost));
+- **997 Hotspot / Terminal**: **DMR Duplex** (the default), **DMR Simplex** (see below), **MMDVM Terminal** (see
+  [MMDVM terminal mode](#mmdvm-terminal-mode-bluedv-mmdvmhost)) or **MMDVM Hotspot** (see
+  [MMDVM hotspot mode](#mmdvm-hotspot-mode));
 - **998 P25 NAC**: **Auto** (the default) or a fixed NAC; see [Known issues](#known-issues).
 
 **Starting a DMR call: just press PTT and hold it.** With 997 = DMR Duplex, the D74 "walks the repeater" like a
@@ -322,6 +339,54 @@ scan (`tools/rfoff_watch.py`, `tools/rf_power.py`); `tools/mmdvm_test.py` checks
   comes back. Unlink the hotspot first, or use another reflector.
 - BlueDV for iPad/Mac can't reach the D74 (it only sees Bluetooth LE devices), and macOS drops the D74's Bluetooth
   serial link whenever a program closes the port: on a Mac, use USB.
+
+### MMDVM hotspot mode
+
+In hotspot mode the D74 is the **radio of a D-STAR hotspot**. The host (MMDVMHost and a D-STAR gateway, as on
+Pi-Star or WPSD) handles the network side, as it would with an MMDVM hotspot board. The D74 transmits what the host
+sends and passes on what it hears, all on band A's frequency.
+
+1. Set **Menu → Configuration → System → 997 Hotspot / Terminal** to **MMDVM Hotspot**.
+2. Put **band A in DV mode** (not DR) on the hotspot frequency. Use a simplex frequency for a normal hotspot, or set a
+   shift/offset if the other radios listen and talk on different frequencies. Keep band A as the operating (PTT)
+   band. Band A's UR line then reads **MMDVM HOTSPOT** (see [Screenshots](#screenshots)).
+3. **Before the first use, set the time-out timer** (menu **111 Time-out Timer**; 3 min matches MMDVMHost's own
+   limit). **Turn off anything that transmits on its own:** DV auto reply, D-PRS / APRS beacons, VOX.
+4. Connect the host to the radio's USB port (or Bluetooth serial) as an **MMDVM modem**. In MMDVMHost (`MMDVM.ini`):
+   - `[Modem]`: `Protocol=uart`, `UARTPort=` the radio's serial port (`/dev/ttyACM0` on a Raspberry Pi), speed 115200;
+   - enable **D-Star only** (`[D-Star] Enable=1`, every other mode `Enable=0`);
+   - `[General] Duplex=0` for a simplex hotspot;
+   - the frequencies are ignored: band A's frequency is used.
+5. Link the gateway to a reflector as usual.
+
+What happens then:
+- **A call from the host keys band A up by itself.** The radio sends the host's header (MY, UR, RPT1/RPT2 as the
+  host made them), voice and slow data (messages, D-PRS), and releases right after the last frame. Every stock
+  transmit check still applies: band edges, TX inhibit, key lock and the time-out timer. Your own TX message and GPS
+  data are left out of host calls.
+- **A host call is refused** while band A is not in DV, band B is the operating band, or you hold PTT. If you press
+  PTT during a host call the host keeps the transmitter until you let go, and your release ends the call. If the host
+  goes silent for 1 s, the call ends.
+- **D-STAR heard on band A goes to the host** with its header, voice, slow data and end, and also plays on the
+  radio's speaker.
+- **Your own PTT works normally** and transmits with your own settings: only host calls use the host's header.
+
+You are the licensee of an unattended transmitter: follow your country's rules for hotspots (frequency, ID,
+control), and pick a frequency your band plan sets aside for simplex digital or hotspots, not a repeater input.
+
+**Tested** with `tools/mmdvm_test.py` as the host and a Pi-Star duplex hotspot as the "other radio", through the
+REF001 E echo:
+- the Pi-Star decoded the D74's host-keyed transmission (header, 4.8 s of voice, BER 0.1%);
+- the echo came back on band A and reached the host intact (audio level matched the original second by second);
+- a 20-character slow-data message made the full round trip.
+
+Your own DV/FM key-ups and terminal mode (transmitter off) were re-checked as unchanged. Try it yourself:
+
+```bash
+# band A in DV on the hotspot's input; MY/RPT1/RPT2 from a Pi-Star's config (read over ssh, never printed)
+.venv/bin/python tools/mmdvm_test.py --hot --play voice.bin --mmdvm-order --pistar pi-star@pi-star.local \
+    --msg "OpenD74 hotspot test" --listen 20 --save echo.bin
+```
 
 ### SD card (optional)
 
@@ -436,7 +501,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the OpenD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V0.04b**.
+   **Menu → Configuration → System → 991 Version** should show **V0.05b**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -449,7 +514,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows OpenD74's version (V0.04b). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows OpenD74's version (V0.05b). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting

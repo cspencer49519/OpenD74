@@ -29,7 +29,7 @@ def main():
     a = ap.parse_args()
     term = int(sym('mmdvm_term'), 16)
     force = int(sym('mmdvm_term_force'), 16)   # menu 997 drives mmdvm_term; the force flag keeps it on for the test
-    inh = int(sym('rf_inhibit'), 16)        # rf_inhibit, (pad), term_txups, rf_blocked: read 4 bytes
+    inh, ups_a, blk_a = (int(sym(n), 16) for n in ('rf_inhibit', 'term_txups', 'rf_blocked'))
     s = serial.Serial(a.port, 115200, timeout=0.05)
     r = Reader(s)
     frames = []
@@ -52,11 +52,12 @@ def main():
         return bytes.fromhex(v[3:]) if v and v.startswith('ZR ') else None
 
     def state():
-        a1 = rd(RXTX, 1); a2 = rd(TXSUB, 1); a3 = rd(SM1, 2); a4 = rd(DSHADOW, 1); a5 = rd(inh, 4)
-        if None in (a1, a2, a3, a4, a5):
+        a1 = rd(RXTX, 1); a2 = rd(TXSUB, 1); a3 = rd(SM1, 2); a4 = rd(DSHADOW, 1)
+        a5 = rd(inh, 1); a6 = rd(ups_a, 1); a7 = rd(blk_a, 1)
+        if None in (a1, a2, a3, a4, a5, a6, a7):
             return None
         return dict(rxtx=a1[0], sub=a2[0], sm=struct.unpack('<H', a3)[0], d=a4[0],
-                    inhibit=a5[0], txups=a5[2], blocked=a5[3])
+                    inhibit=a5[0], txups=a6[0], blocked=a7[0])
 
     a.menu or (cat(f'ZW {force:08X},00'), cat(f'ZW {term:08X},00'))
     t0 = time.time()
