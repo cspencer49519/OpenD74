@@ -57,7 +57,8 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 205: "DMR Hotspot" (label 0x7F05), kind 0 = list editor 131 (trim.c): Duplex / Simplex */
+    /* item 205: "Hotspot / Terminal" (label 0x7F05), kind 0 = list editor 131 (trim.c): DMR Duplex / DMR Simplex /
+       MMDVM Terminal */
     "    .hword 0x7F05\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
@@ -236,7 +237,7 @@ void ric_set(const char *buf)
 }
 
 /* ---- label getter hook (0xC0000238: ldr r3,[pc,#0]; bx r3; .word t0_label|1) ---- */
-static const char t0_ext[7][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "DMR Hotspot", "P25 NAC" };
+static const char t0_ext[7][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "Hotspot / Terminal", "P25 NAC" };
 void t0_label(char *dst, int idx)
 {
     const char *s = (idx >= 0x7F00 && idx < 0x7F07) ? t0_ext[idx - 0x7F00]

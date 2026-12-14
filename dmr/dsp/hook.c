@@ -208,7 +208,9 @@ enum { RXM_AUTO = 0, RXM_DMR, RXM_YSF, RXM_NXDN, RXM_M17, RXM_DSTAR, RXM_FM, RXM
 static uint8_t rxm[2];                    /* current mode per band */
 static volatile int dstar_ok[2] = { 1, 1 };   /* stock D-STAR decoder may run on band A / B (read by dstar_dec_a) */
 static uint32_t n_dstar_run, n_dstar_skip, n_rxm_change;
-uint32_t dstar_frames[2], dstar_cyc_max[2];   /* debug (peek): voice frames out, worst decoder call (cycles) per band */
+uint32_t dstar_frames[2], dstar_cyc_max[2];
+extern volatile int term_call;            /* MMDVM terminal playback on band A (hs_tick / term_dec, below) */
+COLD int term_dec(void *st, void *out);   /* debug (peek): voice frames out, worst decoder call (cycles) per band */
 #define WANT_DMR(b)  (rxm[b] == RXM_AUTO || rxm[b] == RXM_DMR)
 #define WANT_YSF(b)  (rxm[b] == RXM_AUTO || rxm[b] == RXM_YSF)
 #define WANT_NXDN(b) (rxm[b] == RXM_AUTO || rxm[b] == RXM_NXDN)
@@ -218,6 +220,8 @@ uint32_t dstar_frames[2], dstar_cyc_max[2];   /* debug (peek): voice frames out,
 #define WANT_FE(b)   (WANT_DMR(b) || WANT_YSF(b) || WANT_M17(b) || WANT_P25(b))   /* the shared 4800 sym/s front end */
 COLD static void band_restart(int b);
 COLD static void walk_tick(void);                /* walk the repeater (below) */
+COLD static void hs_tick(void);                  /* MMDVM terminal: host D-STAR frames (below) */
+COLD static void term_tx_tap(int dv);             /* MMDVM terminal: our D-STAR TX frames -> host (below) */
 #define FOFS_ADDR  0x80001FD0u
 #define FOFS_MAGIC 0x53464F46u
 /* Received DMR downlink's carrier offset, for the ARM's automatic digital TX trim (dmr/arm/trim.c).
@@ -501,6 +505,7 @@ COLD static void cp_account(void)
     int j;
     for (j = 0; j < NCP; j++) { cp_sum[j] += cp_blk[j]; if (cp_blk[j] > cp_max[j]) cp_max[j] = cp_blk[j]; cp_blk[j] = 0; }
     walk_tick();                                     /* every block (here: keeps the call out of the L2 hot path) */
+    hs_tick();
 }
 
 COLD static uint32_t stack_used(void)
@@ -1100,7 +1105,7 @@ COLD SMALL static void tone_mix(void *frame_struct, int add)
 
 COLD static void mute_update(void *frame_struct)
 {
-    int dig_on = 0, other_on = 0, m, b;
+    int dig_on = 0, other_on = term_call != 0, m, b;
     for (b = 0; b < 2; b++) {
         if (idle_run[b] >= IDLE_BLOCKS) continue;                    /* squelched */
         if (RXM_DIGITAL(rxm[b])) dig_on = 1; else other_on = 1;
@@ -1171,6 +1176,7 @@ typedef int (*dstar_dec_t)(void *, void *, void *, void *, void *);
 int dstar_dec_a(void *st, void *out, void *p28, void *p32, void *tmp)   /* CALLP target from stock code: must stay in L2 */
 {
     int b = (uintptr_t)st == 0x11823C38u + 4760u;
+    if (term_call && !b) return term_dec(st, out);
     if (dstar_ok[b]) {
         n_dstar_run++;
 #ifndef HOST
@@ -1743,6 +1749,186 @@ COLD __attribute__((optimize("Os", "no-jump-tables"))) static void walk_tick(voi
 COLD static void walk_tick(void) {}
 #endif
 
+/* MMDVM terminal mode (dmr/arm/mmdvm.c): host D-STAR voice frames for band A. The ARM writes a ring at HS_ADDR
+   {magic, seq, active, wr, eot, 6 x 9-byte AMBE in MMDVM byte order}; the DSP only reads it (cache invalidate) and
+   reports its read count with class 0 cmd 0x61 {seq, rd}, which makes the ARM refill. Playback: one frame per
+   20 ms after a 60 ms prebuffer. */
+#ifndef HOST
+#define HS_ADDR  0x80001F40u
+#define HS_MAGIC 0x53484D4Du
+static uint8_t hs_seq_seen DDRBSS, hs_rd DDRBSS, hs_active DDRBSS;
+static uint32_t hs_req_ms DDRBSS, hs_play_ms DDRBSS, hs_poll DDRBSS;
+uint32_t hs_stat[6] DDRBSS;            /* debug (peek): calls, frames, underruns, requests, ends, checksum */
+static uint8_t hs_frame[9] DDRBSS;
+static const uint8_t ambe_null[9] = { 0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x61, 0xE8 };
+
+/* Playback through band A's stock D-STAR receive path (research/dstar_rx_play.md): the stock DVSI decoder gets our
+   frames as 72 soft bits (10 = 1, 3 = 0, MSB first per MMDVM byte), one decode post per 20 ms through 0x1181FE80;
+   the stock output tail and the receiver mix them into band A at the band's volume. Signalling as the stock
+   receiver: stream reset, A0 (frame sync), A4 kind 0 (RF header -> caller pop-up, speaker on), A1 at the end. */
+#define VOC_POST   ((int (*)(void *, int16_t *, int, int, int, int, int))0x1181FE80u)
+#define S16TOF     ((void (*)(float *, const int16_t *, int))0x1181C8C0u)
+#define UPS2       ((void (*)(float *, const float *, int, int))0x118193A0u)
+#define IFILT      ((void (*)(void *, float *, const float *))0x1181A940u)
+#define GAINF      ((void (*)(float *, const float *, float, int))0x1181AA40u)
+#define DS_RESET   ((void (*)(void *))0x11812E00u)               /* stream reset (D = st + 200) */
+#define EV_SYNC    ((void (*)(int, int))0x1181B000u)              /* A0 {v}, band */
+#define EV_DATA    ((void (*)(int, const void *, int, int))0x11812A00u)   /* A4 kind, src, len, band */
+#define EV_END     ((void (*)(int))0x1181CBE0u)                   /* A1, band */
+volatile int term_call DDRBSS;                    /* 0 idle, 1 playing, 2 ending (A1 pending) */
+static int16_t t_soft[9][72] DDRBSS;             /* the vocoder task reads these after the Swi: a ring */
+static uint32_t t_tmpl[7] DDRBSS;
+static uint16_t t_res DDRBSS;
+static int t_w DDRBSS, t_pend DDRBSS, t_new DDRBSS, t_sig DDRBSS;
+static uint8_t t_hdr[41] DDRBSS;
+static uint32_t t_end_ms DDRBSS;
+uint32_t term_stat[6] DDRBSS;                    /* debug: calls, posts, A0, A4, A1, underrun nulls */
+
+COLD static void hs_deliver(const uint8_t f[9])
+{
+    int i;
+    for (i = 0; i < 9; i++) hs_stat[5] = hs_stat[5] * 31u + f[i];
+    for (i = 0; i < 72; i++) t_soft[t_w][i] = (int16_t)(((f[i >> 3] >> (7 - (i & 7))) & 1) ? 10 : 3);
+    t_pend = 1;
+}
+
+COLD int term_dec(void *st, void *out)
+{
+    int16_t pcm[4];
+    float a[24], b[24];
+    if (t_new) {                                  /* call start: decoder reset, then frame sync */
+        DS_RESET((char *)st + 200);
+        EV_SYNC(0, 0); term_stat[2]++;
+        t_sig = 1;
+    } else if (t_sig == 1) {                      /* next block: the host header as the RF header */
+        volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
+        const volatile uint8_t *h = (const volatile uint8_t *)0x80000C10u;
+        int i;
+        *l1dibar = 0x80000C10u; *l1diwc = 11;
+        for (i = 0; i < 10000 && *l1diwc; i++) ;
+        for (i = 0; i < 41; i++) t_hdr[i] = h[i];
+        EV_DATA(0, t_hdr, 41, 0); term_stat[3]++;
+        t_sig = 2;
+    } else if (term_call == 2 && (int32_t)(now_ms() - t_end_ms) >= 0) {   /* played out: end of call */
+        EV_END(0); term_stat[4]++;
+        term_call = 0;
+    }
+    t_tmpl[0] = (uint32_t)t_soft[t_w]; t_tmpl[4] = 0x80000000u; t_tmpl[5] = (uint32_t)&t_res;
+    VOC_POST(t_tmpl, pcm, t_new, t_pend, 1, 0, 0);
+    if (t_pend) { t_pend = 0; t_w = (t_w + 1) % 9; term_stat[1]++; }
+    t_new = 0;
+    S16TOF(a, pcm, 4);
+    UPS2(b, a, 2, 4);
+    IFILT((char *)st + 5648, a, b);
+    GAINF((float *)out, a, 0.70794f, 8);
+    return 1;
+}
+/* class 0 cmd 0x61 {seq, rd, end, underruns (sat.), checksum u32 LE}: refill request and status for the ARM */
+COLD static int hs_req(uint32_t ms, int end)
+{
+    uint8_t p[8];
+    uint32_t c = hs_stat[5], u = hs_stat[2];
+    p[0] = hs_seq_seen; p[1] = hs_rd; p[2] = (uint8_t)end; p[3] = (uint8_t)(u > 255 ? 255 : u);
+    p[4] = (uint8_t)c; p[5] = (uint8_t)(c >> 8); p[6] = (uint8_t)(c >> 16); p[7] = (uint8_t)(c >> 24);
+    if (!mb_send(0x61, p, 8)) return 0;
+    hs_req_ms = ms; hs_stat[3]++;
+    return 1;
+}
+/* Terminal mode, mic -> host: each D-STAR frame the stock DV generator starts (ring read index change) is queued here
+   from the TX callback; hs_tick sends it to the ARM (class 0 cmd 0x62 {flags: 1 first / 2 last, 9 AMBE bytes in MMDVM
+   order, 3 slow-data bytes}), which forwards it to the host as DSTAR_HEADER / DATA / EOT. Only while the ARM has
+   terminal mode on (HS byte 62). Slow data: sync on superframe frame 0, scrambled filler otherwise. */
+static uint8_t t_mode DDRBSS, t_tx DDRBSS, t_txq[4][13] DDRBSS, t_txq_w DDRBSS, t_txq_r DDRBSS;
+static int t_tx_last_r DDRBSS;
+uint32_t term_tx_stat[3] DDRBSS;                 /* debug: frames tapped, sent, dropped */
+COLD static uint8_t brev8(uint8_t b)
+{
+    b = (uint8_t)((b & 0xF0) >> 4 | (b & 0x0F) << 4);
+    b = (uint8_t)((b & 0xCC) >> 2 | (b & 0x33) << 2);
+    return (uint8_t)((b & 0xAA) >> 1 | (b & 0x55) << 1);
+}
+COLD static void term_tx_tap(int dv)
+{
+    int r, i;
+    uint8_t *q;
+    if (!t_mode || !dv) { t_tx_last_r = -1; return; }
+    r = *(volatile uint8_t *)0x1182808C;
+    if (t_tx_last_r >= 0 && r != t_tx_last_r && r < 6) {
+        const volatile uint8_t *f = (const volatile uint8_t *)0x1182808E + 9 * r;
+        int fn = *(volatile uint16_t *)0x11827792;      /* frame number in the superframe (obj+30) */
+        term_tx_stat[0]++;
+        if ((uint8_t)(t_txq_w - t_txq_r) >= 4) { term_tx_stat[2]++; t_tx_last_r = r; return; }
+        q = t_txq[t_txq_w & 3];
+        q[0] = t_tx ? 0 : 1;                          /* first frame of this transmission */
+        for (i = 0; i < 9; i++) q[1 + i] = brev8(f[i]);
+        if (fn == 0) { q[10] = 0x55; q[11] = 0x2D; q[12] = 0x16; }
+        else { q[10] = 0x16; q[11] = 0x29; q[12] = 0xF5; }
+        t_txq_w++;
+        t_tx = 1;
+    }
+    t_tx_last_r = r;
+}
+COLD static void term_tx_send(void)
+{
+    if (t_txq_r != t_txq_w) {
+        if (mb_send(0x62, t_txq[t_txq_r & 3], 13)) { t_txq_r++; term_tx_stat[1]++; }
+        return;
+    }
+    if (t_tx && read_tsc() - tx_last_tsc > TX_GAP_CYC) {   /* transmission over: last marker */
+        uint8_t e[13] = { 2 };
+        if (mb_send(0x62, e, 13)) t_tx = 0;
+    }
+}
+
+COLD static void hs_tick(void)
+{
+    volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
+    const volatile uint8_t *m = (const volatile uint8_t *)HS_ADDR;
+    uint32_t ms;
+    uint8_t wr, avail;
+    int w;
+    if (++hs_poll & 7u) return;                   /* every 4 ms */
+    *l1dibar = HS_ADDR; *l1diwc = 16;
+    for (w = 0; w < 10000 && *l1diwc; w++) ;
+    if (*(const volatile uint32_t *)m != HS_MAGIC) return;
+    t_mode = m[62];
+    if (t_mode || t_tx || t_txq_r != t_txq_w) term_tx_send();
+    ms = now_ms();
+    if (m[4] != hs_seq_seen) {                    /* new call */
+        hs_seq_seen = m[4]; hs_rd = 0; hs_active = m[5];
+        hs_play_ms = ms + 60u; hs_stat[0]++; hs_stat[2] = 0; hs_stat[5] = 0;
+        if (hs_active) { t_w = 0; t_pend = 0; t_sig = 0; t_new = 1; term_call = 1; term_stat[0]++; }
+        hs_req(ms, 0);
+        return;
+    }
+    if (term_call == 2 && (int32_t)(ms - t_end_ms) > 2000) term_call = 0;   /* band A never ran term_dec */
+    if (!hs_active) return;
+    wr = m[6];
+    avail = (uint8_t)(wr - hs_rd);
+    if ((int32_t)(ms - hs_play_ms) >= 0) {
+        if (avail) {
+            const volatile uint8_t *slot = m + 8 + (hs_rd % 6u) * 9u;
+            for (w = 0; w < 9; w++) hs_frame[w] = slot[w];
+            hs_rd++; avail--; hs_stat[1]++;
+            hs_deliver(hs_frame);
+        } else if (m[7]) {
+            if (hs_req(ms, 1)) {                  /* call over: final status to the ARM; A1 after the audio */
+                hs_active = 0; hs_stat[4]++;
+                if (term_call == 1) { t_end_ms = ms + 200u; term_call = 2; }
+            }
+            return;
+        } else { hs_stat[2]++; hs_deliver(ambe_null); term_stat[5]++; }
+        hs_play_ms += 20u;
+    }
+    if (avail <= 3 && !m[7] && ms - hs_req_ms >= 20u && ipc_quiet >= 2) hs_req(ms, 0);
+}
+#else
+COLD static void hs_tick(void) {}
+COLD static void term_tx_tap(int dv) { (void)dv; }
+volatile int term_call;
+int term_dec(void *st, void *out) { (void)st; (void)out; return 0; }
+#endif
+
 static const char tx_buzz[49] = {0,1,1,1,0,0,0,0,1,1,0,1,0,0,0,0,0,0,1,1,0,1,1,1,1,0,1,1,1,0,1,0,0,1,0,0,1,1,1,1,1,1,0,0,0,1,1,0,1};
 static const char tx_sil[49]  = {1,1,1,1,1,0,0,0,0,0,0,0,0,0,0,1,1,0,1,0,1,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,1,0,0,1,1,1,0,0,0,0,0,1};
 
@@ -2248,6 +2434,7 @@ COLD static void tx_common(int16_t *out, int dv)
     }
     tx_last_tsc = now;
     tx_blocks++;
+    term_tx_tap(dv);
 #ifdef TX_TAIL
     tail_rec(out);
 #endif

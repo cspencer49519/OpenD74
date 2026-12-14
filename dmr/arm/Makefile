@@ -14,7 +14,7 @@ PYV  ?= ../../.venv/bin/python
 LOGO_OBJ   = $(if $(strip $(LOGO)),logo.o)
 LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)
 
-callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c logo.c link.ld $(BASE_FW)
+callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c mmdvm.c logo.c link.ld $(BASE_FW)
 	$(if $(strip $(LOGO)),$(PYV) ../../tools/boot_logo.py --full $(LOGO_BIN) $(LOGO))
 	$(if $(strip $(LOGO)),$(CC) $(CFLAGS) '-DLOGO_BIN="$(LOGO_BIN)"' -c logo.c -o logo.o)
 	$(CC) $(CFLAGS) -DUI_LINES -c callerid.c -o callerid.o
@@ -25,7 +25,8 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c l
 	$(CC) $(CFLAGS) '-DMENU_SRC="$(BASE_FW)"' -c trim.c -o trim.o
 	$(CC) $(CFLAGS) -c walk.c -o walk.o
 	$(CC) $(CFLAGS) -c dualdv.c -o dualdv.o
-	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o $(LOGO_OBJ) -lgcc
+	$(CC) $(CFLAGS) -c mmdvm.c -o mmdvm.o
+	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o $(LOGO_OBJ) -lgcc
 
 # handler-table entry 92 (DSP-message handler) 0xc00c2cc9 -> dmr_dsp_handler
 # main-screen layout (ui.c, see re/ui_layout_notes.md):
@@ -67,11 +68,18 @@ TRIM_PATCHES = --bl c00c561e=tx_freq:c00632c4 --bl c00c582c=tx_off:c00c5898 \
 # stock beeps on digital channels (walk.c): count tone-on / tone-off in the DSP-control task (handlers 151 / 152 of
 # table 0xC0119EE8) so the DSP can re-create beeps its speaker override would erase
 BEEP_PATCHES = --ptr c011a144=beep_on:c00c2d21 --ptr c011a148=beep_off:c00c2d33
+# MMDVM modem (mmdvm.c): the Com router's owner-1 (CAT) consumer call c008f3be -> mmdvm_com, which splits MMDVM
+# frames (E0 len cmd ...) out of each received chunk and passes the CAT bytes on to c00c25e2
+MMDVM_PATCHES = --bl c008f3be=mmdvm_com:c00c25e2 \
+	--bl c00c3406=term_tx_prep:c00c55de --bl c00c399c=term_tx_step:c00c56c8 --bl c00c39d8=term_tx_step:c00c56c8 \
+	--bl c00c5702=term_pa_on:c00632cc
+# terminal-mode TX with the transmitter off (mmdvm.c, research/rf_off_tx.md): TX prepare (handler 17), the state-8/9
+# step dispatcher calls and the PA-on call go through mmdvm.c; with mmdvm_term off they call the stock functions
 # version shown on the radio (version.c): version getter c006a72c -> ldr r3,[pc,#0]; bx r3; .word fw_version
 VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730=fw_version:24092500 \
-	--bytes c00000a0=56302e303362202020202020202020:56312e31312e303030202020202020 \
+	--bytes c00000a0=56302e303462202020202020202020:56312e31312e303030202020202020 \
 	--bl c002b0d2=stock_version:c0027a50 --bl c00b6200=stock_version:c0027a50
-# (header version field "V1.11.000" -> "V0.03b": bootloader "Current Version" + update-protocol compare;
+# (header version field "V1.11.000" -> "V0.04b": bootloader "Current Version" + update-protocol compare;
 #  CAT FV and c00b6200 keep reading "V1.11.000" through stock_version)
 # dual D-STAR receive, as the TH-D75 (research/dual_dstar.md): the stock DSP already runs a D-STAR receiver and an
 # AMBE decoder per band and mixes both; only these UI-task checks keep the second band out of DV/DR. DV is allowed
@@ -95,7 +103,7 @@ DUAL_PATCHES = --half c008d83a=fb6e:fa12 --half c008d83c=28ff:2801 --bl c008d872
 	--ptr c016016c=rxw_ed03:c0044125 --ptr c0160174=rxw_ed04:c004412d --ptr c016017c=rxw_ed02:c0044135 \
 	--ptr c0160184=rxw_ed05:c004413d --ptr c016018c=rxw_ed07:c0044145
 image: callerid.elf
-	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(BEEP_PATCHES) $(DUAL_PATCHES) $(LOGO_PATCH)
+	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(BEEP_PATCHES) $(DUAL_PATCHES) $(MMDVM_PATCHES) $(LOGO_PATCH)
 
 clean:
 	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o logo.o callerid.elf debugcat.o debugcat.elf

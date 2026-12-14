@@ -272,10 +272,15 @@ void ui_p25(const volatile uint8_t *d);
 void walk_msg(const volatile uint8_t *d);       /* walk.c */
 void walk_publish(void);
 
+void mmdvm_dsp_req(const volatile uint8_t *d);
+void mmdvm_tx_frame(const volatile uint8_t *d);
+
 uint64_t dmr_dsp_handler(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
 {
     uint32_t h = DSP_MSG_HDR;
-    if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x60u) walk_msg(DSP_MSG_DATA);   /* walk the repeater */
+    if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x61u) mmdvm_dsp_req(DSP_MSG_DATA);   /* MMDVM terminal: refill */
+    else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x62u) mmdvm_tx_frame(DSP_MSG_DATA);   /* MMDVM terminal: mic */
+    else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x60u) walk_msg(DSP_MSG_DATA);   /* walk the repeater */
     else walk_publish();
 #if CALLERID_DEBUG
     if (DBG[0] != DBG_MAGIC) { DBG[0] = DBG_MAGIC; DBG[1] = 0; DBG[2] = 0; DBG[3] = 0; DBG[4] = 0; DBG[12] = 0; }

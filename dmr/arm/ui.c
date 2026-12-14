@@ -192,6 +192,7 @@ void p25_nac_heard(uint32_t nac);               /* menu.c: Auto learns the NAC o
 static uint32_t p25_nac_rx, p25_nac_band;      /* last received P25 NAC + 1 (0 = none) and its band; stored from the
                                                    UI task, only for a band set up to transmit P25 (see ur_update) */
 uint32_t dmr_simplex(void);                                             /* trim.c */
+extern uint8_t mmdvm_term;                                              /* mmdvm.c: terminal mode in effect */
 static void publish_txcfg(const urmode_t *m)
 {
     uint32_t mode = m->kind == 3 ? 3u | (uint32_t)m->flco << 8 | (uint32_t)m->slot << 24        /* NXDN: RAN */
@@ -316,6 +317,9 @@ static void post_ur(int sel, const urmode_t *m)
     } else if (m->kind == 2) {
         p = put_s(p, "YSF ");
         if (m->dst) { p = put_s(p, "DG"); p = put_dec(p, m->dst); } else p = put_s(p, "ALL");
+        *p = 0;
+    } else if (m->kind == 0 && mmdvm_term && (BAND_CLASS(sel) == 2 || BAND_CLASS(sel) == 3)) {
+        p = put_s(p, "MMDVM TERMINAL");      /* menu 997: this band's key-ups go to the MMDVM host, transmitter off */
         *p = 0;
     } else return;
     o = ur_txt[ur_buf ^= 1];
