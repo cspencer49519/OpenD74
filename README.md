@@ -75,7 +75,7 @@ Also included:
 ## Screenshots
 
 These are taken from the radio's own framebuffer over USB with `tools/thd74dbg.py shot`, while real calls came back
-from hotspot parrots. Exceptions are marked.
+from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are blanked.
 
 <table>
   <tr>
@@ -112,7 +112,7 @@ from hotspot parrots. Exceptions are marked.
     <td align="center"><img src="docs/images/menu_terminal.png" width="240"><br><sub><b>Menu 997</b> Hotspot / Terminal:
       <br>MMDVM Terminal turns terminal mode on</sub></td>
     <td align="center"><img src="docs/images/term_main.png" width="240"><br><sub><b>Terminal mode</b>: the UR line reads
-      <br>MMDVM TERMINAL (repeater callsign blanked)</sub></td>
+      <br>MMDVM TERMINAL</sub></td>
     <td align="center"><img src="docs/images/term_rx.png" width="240"><br><sub><b>Host call</b> playing on band A
       <br>(test header from <code>tools/mmdvm_test.py</code>)</sub></td>
   </tr>
