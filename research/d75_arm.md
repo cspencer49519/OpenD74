@@ -220,3 +220,19 @@ What stays manual:
 * ADR/LDR shape changes (0xC003EB28)
 * functions whose body changed (TX_SET)
 * settings-space assumptions (0x10E4..0x10FF, the 0xC0C10000 names)
+
+## 5. Reflector Terminal Mode is MMDVM modem emulation (Kenwood IDM, added 2026-12-13)
+
+Kenwood's TH-D75A/E "IDM" document (https://kenwood.com/i/products/info/amateur/pdf/TH-D75AE_IDM.pdf, sections 1
+and 4.5) states: "The TH-D75A/E is compliant with MMDVM (Multi-Mode Digital Voice Modem) serial commands, serving as
+an MMDVM modem device." Reflector Terminal Mode (band A only, RF off) presents the radio to BlueDV Connect (Android,
+Bluetooth) or BlueDV for Windows (USB or Bluetooth) as an MMDVM modem: the radio's own mic/speaker play the RF
+side, and the app carries the D-STAR stream to the reflector. Menu 985 "DV Gateway" picks USB or Bluetooth, menu
+650 "DV Gateway Mode" picks Reflector TERM Mode or Hotspot. The version string "TH-D75 RTM1.00" (0xC002C528) is most
+likely the MMDVM GET_VERSION reply (L; not traced). Hotspot mode is the same modem with RF on (M).
+
+Consequence for the D74: the protocol is open (MMDVMHost / MMDVM firmware, already in ref/ as data), so this needs
+our own implementation, not a port of Kenwood code. A D74 MMDVM-modem emulation could cover D-STAR (stock DV
+generator ring / RX frames) and our modes (DMR/YSF/NXDN/M17/P25 frames from our TX/RX paths), usable from BlueDV
+and from MMDVMHost (Pi-Star/WPSD) over USB CDC or BT SPP. Open: which MMDVM commands and version/capability
+replies BlueDV requires (it may check for "TH-D75").

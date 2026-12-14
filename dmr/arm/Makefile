@@ -14,7 +14,7 @@ PYV  ?= ../../.venv/bin/python
 LOGO_OBJ   = $(if $(strip $(LOGO)),logo.o)
 LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)
 
-callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c logo.c link.ld $(BASE_FW)
+callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c logo.c link.ld $(BASE_FW)
 	$(if $(strip $(LOGO)),$(PYV) ../../tools/boot_logo.py --full $(LOGO_BIN) $(LOGO))
 	$(if $(strip $(LOGO)),$(CC) $(CFLAGS) '-DLOGO_BIN="$(LOGO_BIN)"' -c logo.c -o logo.o)
 	$(CC) $(CFLAGS) -DUI_LINES -c callerid.c -o callerid.o
@@ -24,7 +24,8 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c logo.c lin
 	$(CC) $(CFLAGS) -c version.c -o version.o
 	$(CC) $(CFLAGS) '-DMENU_SRC="$(BASE_FW)"' -c trim.c -o trim.o
 	$(CC) $(CFLAGS) -c walk.c -o walk.o
-	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o $(LOGO_OBJ) -lgcc
+	$(CC) $(CFLAGS) -c dualdv.c -o dualdv.o
+	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o $(LOGO_OBJ) -lgcc
 
 # handler-table entry 92 (DSP-message handler) 0xc00c2cc9 -> dmr_dsp_handler
 # main-screen layout (ui.c, see re/ui_layout_notes.md):
@@ -68,12 +69,33 @@ TRIM_PATCHES = --bl c00c561e=tx_freq:c00632c4 --bl c00c582c=tx_off:c00c5898 \
 BEEP_PATCHES = --ptr c011a144=beep_on:c00c2d21 --ptr c011a148=beep_off:c00c2d33
 # version shown on the radio (version.c): version getter c006a72c -> ldr r3,[pc,#0]; bx r3; .word fw_version
 VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730=fw_version:24092500 \
-	--bytes c00000a0=56302e303262202020202020202020:56312e31312e303030202020202020 \
+	--bytes c00000a0=56302e303362202020202020202020:56312e31312e303030202020202020 \
 	--bl c002b0d2=stock_version:c0027a50 --bl c00b6200=stock_version:c0027a50
-# (header version field "V1.11.000" -> "V0.02b": bootloader "Current Version" + update-protocol compare;
+# (header version field "V1.11.000" -> "V0.03b": bootloader "Current Version" + update-protocol compare;
 #  CAT FV and c00b6200 keep reading "V1.11.000" through stock_version)
+# dual D-STAR receive, as the TH-D75 (research/dual_dstar.md): the stock DSP already runs a D-STAR receiver and an
+# AMBE decoder per band and mixes both; only these UI-task checks keep the second band out of DV/DR. DV is allowed
+# on both bands; DR only while the other band is not DR (the D74 has a single DR route state).
+#  [MODE] key c008d838: "other band DV/DR" check -> never (cmp #255); DV->DR toggle c008d872 -> mode_dvdr (DV while
+#   the other band is DR)
+#  mode set c0011950: band A / B DV -> ok; DR refused only against DR
+#  channel recall/scan c001ed7a: same per band;  [MR] c0011da6, CAT MD/FO c00153ca/c0015410: no cross-band check
+#  priority scan c0011cee: drop the band-B refusal (band A's stays, as the D75)
+#  display: c0037e6c resets the radio (fatal 0x600003) when c0039584 finds the (layout A, layout B) pair in the
+#  blacklist at 0xC013DBF4 = every DV/DR pair (4..7, 4..7); terminate the list at its first entry
+#  UI: "DV band" getter c001a0a4 -> dv_band (dualdv.c); D-STAR RX event slots -> rxw_* (event band for dv_band)
+#  kept stock for now: the power-on fix-up c0011c7e (both DV/DR at boot -> band B back to FM), a safety net
+DUAL_PATCHES = --half c008d83a=fb6e:fa12 --half c008d83c=28ff:2801 --bl c008d872=mode_dvdr:c0011e32 \
+	--half c001195e=d015:d00b --half c0011980=46c0:d01c --half c0011992=d010:d006 --half c00119aa=46c0:d007 \
+	--half c001edb8=d010:d006 --half c001edd0=46c0:d017 --half c001ede2=d00b:d001 --half c001edf0=46c0:d007 \
+	--half c0011da6=e00c:d10c --half c00153ca=e047:d147 --half c0015410=e008:2e00 \
+	--half c0011cee=e010:2000 --half c013dbf4=ffff:0004 \
+	--half c001a0a4=4b00:b5f8 --half c001a0a6=4718:2400 --ptr c001a0a8=dv_band:fed0f7f6 \
+	--ptr c0160154=rxw_ed00:c004410d --ptr c016015c=rxw_ed01:c0044115 --ptr c0160164=rxw_ed0d:c004411d \
+	--ptr c016016c=rxw_ed03:c0044125 --ptr c0160174=rxw_ed04:c004412d --ptr c016017c=rxw_ed02:c0044135 \
+	--ptr c0160184=rxw_ed05:c004413d --ptr c016018c=rxw_ed07:c0044145
 image: callerid.elf
-	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(BEEP_PATCHES) $(LOGO_PATCH)
+	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(BEEP_PATCHES) $(DUAL_PATCHES) $(LOGO_PATCH)
 
 clean:
 	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o logo.o callerid.elf debugcat.o debugcat.elf

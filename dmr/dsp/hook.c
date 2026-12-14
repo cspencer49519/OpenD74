@@ -206,8 +206,9 @@ COLD SMALL static void dbgctl_read(void)
 enum { RXM_AUTO = 0, RXM_DMR, RXM_YSF, RXM_NXDN, RXM_M17, RXM_DSTAR, RXM_FM, RXM_P25, RXM_N };
 #define RXM_DIGITAL(m) (((m) >= RXM_DMR && (m) <= RXM_M17) || (m) == RXM_P25)   /* our decoders own the audio */
 static uint8_t rxm[2];                    /* current mode per band */
-static volatile int dstar_ok = 1;         /* stock D-STAR receiver runs on band A (read by dstar_dec_a) */
+static volatile int dstar_ok[2] = { 1, 1 };   /* stock D-STAR decoder may run on band A / B (read by dstar_dec_a) */
 static uint32_t n_dstar_run, n_dstar_skip, n_rxm_change;
+uint32_t dstar_frames[2], dstar_cyc_max[2];   /* debug (peek): voice frames out, worst decoder call (cycles) per band */
 #define WANT_DMR(b)  (rxm[b] == RXM_AUTO || rxm[b] == RXM_DMR)
 #define WANT_YSF(b)  (rxm[b] == RXM_AUTO || rxm[b] == RXM_YSF)
 #define WANT_NXDN(b) (rxm[b] == RXM_AUTO || rxm[b] == RXM_NXDN)
@@ -320,7 +321,7 @@ COLD SMALL static void rxmode_read(void)
 #endif
     for (b = 0; b < 2; b++)
         if (nm[b] != rxm[b]) { rxm[b] = nm[b]; band_restart(b); n_rxm_change++; }
-    dstar_ok = !RXM_DIGITAL(rxm[0]);           /* band A on a DMR/YSF/NXDN/M17/P25 channel: no D-STAR */
+    for (b = 0; b < 2; b++) dstar_ok[b] = !RXM_DIGITAL(rxm[b]);   /* band on a DMR/YSF/NXDN/M17/P25 channel: no D-STAR */
     fofs_publish();
 }
 
@@ -543,7 +544,7 @@ COLD SMALL static void status_tick(uint32_t t0, int presA, int presB)
         /* type 0 / 0xA5000030: receive modes: mode A | mode B << 8 | stock D-STAR on << 16 | muted << 17
            | mute onsets (6) << 18 | changes << 24,
            stock D-STAR receiver calls run, skipped */
-        enqueue3(0, 0xA5000030u, (uint32_t)rxm[0] | (uint32_t)rxm[1] << 8 | (uint32_t)dstar_ok << 16 | (uint32_t)spk_mute << 17 | (n_mute_on & 0x3F) << 18 | (n_rxm_change & 0xFF) << 24,
+        enqueue3(0, 0xA5000030u, (uint32_t)rxm[0] | (uint32_t)rxm[1] << 8 | (uint32_t)(dstar_ok[0] | dstar_ok[1] << 1) << 16 | (uint32_t)spk_mute << 17 | (n_mute_on & 0x3F) << 18 | (n_rxm_change & 0xFF) << 24,
                  n_dstar_run, n_dstar_skip);
         m17_tx_status();
         /* type 0 / 0xA500002B (band A) / 2C (band B): M17 receiver state: n_str | n_drop << 16, n_lich_bad | n_end << 16,
@@ -1161,15 +1162,26 @@ void dmr_txpack(void *frame_struct, int pingpong)
 
 /* Replaces the D-STAR frame decoder call inside the stock receiver 0x1180b9e0 (callp @ 0x1180bb34:
    0x118077e0(obj+4760, sp+104, obj+28, obj+32, sp+8), made only in DV mode; returns 1 when a voice frame is out).
-   The receiver also runs for the static object 0x11823C38; only band A's object 0x11821170 is gated. Skipping
-   just the decoder keeps the demodulator and the AF path alive (our decoded voice is scaled to that AF). */
+   It runs per band: band A's object 0x11821170, band B's 0x11823C38 (state +4760). The stock DSP has a D-STAR
+   receiver and an AMBE decoder context per band and mixes both bands' voice (research/dual_dstar.md), so with the
+   ARM letting both bands into DV the radio hears D-STAR on A and B at once, as the TH-D75 does. A band on one of
+   our digital modes skips just the decoder, which keeps the demodulator and the AF path alive (our decoded voice is
+   scaled to that AF). */
 typedef int (*dstar_dec_t)(void *, void *, void *, void *, void *);
 int dstar_dec_a(void *st, void *out, void *p28, void *p32, void *tmp)   /* CALLP target from stock code: must stay in L2 */
 {
-    if (dstar_ok || (uintptr_t)st != 0x11821170u + 4760u) {
+    int b = (uintptr_t)st == 0x11823C38u + 4760u;
+    if (dstar_ok[b]) {
         n_dstar_run++;
 #ifndef HOST
-        return ((dstar_dec_t)0x118077e0u)(st, out, p28, p32, tmp);
+        {
+            uint32_t t = read_tsc();
+            int r = ((dstar_dec_t)0x118077e0u)(st, out, p28, p32, tmp);
+            t = read_tsc() - t;
+            if (t > dstar_cyc_max[b]) dstar_cyc_max[b] = t;
+            if (r == 1) dstar_frames[b]++;
+            return r;
+        }
 #endif
     } else n_dstar_skip++;
     (void)out; (void)p28; (void)p32; (void)tmp;

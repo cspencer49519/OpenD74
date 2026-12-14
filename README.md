@@ -44,11 +44,14 @@ segments, and the radio keeps every stock feature.
 | M17 | yes | yes | Codec2 3200 |
 | P25 Phase 1 | yes, caller ID + talkgroup | yes (group / unit call) | IMBE |
 | POCSAG pager | yes, as APRS-style messages | no | – |
-| D-STAR, FM, APRS | stock | stock | stock |
+| D-STAR | stock, **on both bands at once** (as the TH-D75) | stock | stock |
+| FM, APRS | stock | stock | stock |
 
 
 Also included:
 
+- **Dual D-STAR receive, as on the TH-D75.** Both bands can be in DV (or one in DV and the other in DR) and both
+  decode D-STAR at the same time; the voices are mixed (menu 910 balance).
 - **Per-channel receive modes.** Each channel listens only for what it is meant for: a memory name prefix or the UR
   call picks the mode.
 - **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
@@ -56,7 +59,7 @@ Also included:
 - **Menu items** for DMR ID, NXDN ID, Pager RIC, Digital TX Trim, DMR Hotspot and P25 NAC (Configuration → System
   993–998); menu 991
   shows the OpenD74
-  version (V0.02b, also shown as "Current Version" in programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
+  version (V0.03b, also shown as "Current Version" in programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
 - **SD-card logs:** last-heard and received pages, as CSV.
 - **A full-screen power-on logo**, replaceable with any 240 × 180 image.
@@ -151,7 +154,12 @@ from hotspot parrots. The one exception is marked.
   D–F by repeated presses). **If P25 transmit stops working, check menu 998 first**, or set it to a fixed 293.
 - **P25 unit calls (`U<id>`) unlink Pi-Star's P25Gateway** from its talkgroup (relink from the dashboard or with
   a group call); they are only useful on systems that route unit calls.
-- **Only one voice call at a time.** During an M17 call, DMR/YSF/NXDN voice on the other band is detected but not
+- **Dual D-STAR: DR on one band only, and not kept across power-off.** Both bands can be DV, or one DV and one DR;
+  DR on both bands at once is refused, because the D74 keeps a single DR route (the TH-D75 keeps one per band).
+  When the radio is switched off with both bands digital, band B comes back in FM (the stock power-on check, kept
+  as a safety net for now). With band A in DR, [MODE] on band B goes to DV. The received-call pop-up shows the
+  most recent call, as on the TH-D75.
+- **Only one voice call at a time** in our modes. During an M17 call, DMR/YSF/NXDN voice on the other band is detected but not
   decoded until the call ends.
 - **The DSP is close to its limits.** CPU and memory are nearly full (see `research/ROADMAP.md` §5).
 - **A short click** can be heard as a digital signal starts.
@@ -210,6 +218,10 @@ decompiles are in `re/`.
 Memory names are matched by prefix, ignoring case: `DMR HS`, `m17 local` and so on. On a digital-only channel the
 stock audio is muted while a signal plays that we are not decoding. This keeps, for example, D-STAR traffic on a
 shared hotspot frequency from coming through as noise.
+
+**D-STAR on both bands.** Put band A and band B in DV with [MODE] (or one of them in DR): each band decodes
+D-STAR on its own and both voices play together. PTT transmits on the operating band. A band whose UR is one of
+our mode targets (for example `TG91`) listens for that mode instead.
 
 ### Transmit: put the band in DV mode and set the UR call
 
@@ -375,7 +387,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the OpenD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V0.02b**.
+   **Menu → Configuration → System → 991 Version** should show **V0.03b**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -388,7 +400,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows OpenD74's version (V0.02b). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows OpenD74's version (V0.03b). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
