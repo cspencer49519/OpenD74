@@ -170,8 +170,8 @@ from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are b
   When the radio is switched off with both bands digital, band B comes back in FM (the stock power-on check, kept
   as a safety net for now). With band A in DR, [MODE] on band B goes to DV. The received-call pop-up shows the
   most recent call, as on the TH-D75.
-- **MMDVM terminal mode is D-STAR only, and new.** Tested with DroidStar; BlueDV and MMDVMHost are not tested yet.
-  BlueDV Connect for Android looks for a Bluetooth device named "TH-D75" and may not offer the D74. While 997 =
+- **MMDVM terminal mode is D-STAR only, and new.** Tested with BlueDV Connect (Android, Bluetooth) and DroidStar
+  (macOS, USB); BlueDV for Windows and MMDVMHost are not tested yet. While 997 =
   MMDVM Terminal, DV/DR key-ups never go on the air, including APRS/D-PRS beacons sent in DV.
 - **Only one voice call at a time** in our modes. During an M17 call, DMR/YSF/NXDN voice on the other band is detected but not
   decoded until the call ends.
@@ -296,28 +296,32 @@ hotspot and no RF:
 
 1. Set **Menu → Configuration → System → 997 Hotspot / Terminal** to **MMDVM Terminal**. A DV or DR band's UR line then
    reads **MMDVM TERMINAL** (see [Screenshots](#screenshots)).
-2. Connect the host to the radio's USB port (or Bluetooth serial) and choose an **MMDVM** modem on that COM port:
-   BlueDV (Windows: [SERIAL] + [DSTAR], Enable DTR), MMDVMHost / Pi-Star (D-Star only) or DroidStar.
+2. Connect the host to the radio's USB port or over Bluetooth:
+   - **BlueDV Connect** (Android): turn on the radio's Bluetooth (menu 930), pair the tablet or phone, and connect
+     to the TH-D74 in the app. The Frequency setting doesn't matter;
+   - **DroidStar** (macOS, Linux, Windows): choose the radio's serial port as the MMDVM modem;
+   - BlueDV for Windows ([SERIAL] + [DSTAR], Enable DTR) or MMDVMHost / Pi-Star (D-Star only) should work the same way,
+     but are untested.
 3. Link the host to a reflector. Calls from it play on **band A** (put it in DV or DR) at your volume, with the
    caller pop-up and RX history, as if received over the air.
-4. **Press PTT on a DV/DR band to talk:** the radio runs its D-STAR encoder and sends your voice, with your D-STAR
-   header (MY, UR, RPT1/RPT2 as set on the radio), to the host. **The transmitter stays off.** The radio's TX
-   indicator may still show.
+4. **Press PTT on a DV/DR band to talk:** the radio runs its D-STAR encoder and sends your voice to the host, with
+   your MY call, suffix and UR call, addressed DIRECT (the host routes it to its reflector). **The transmitter stays
+   off.** The radio's TX indicator may still show. The audio of the reflector plays on the **radio**, not the tablet.
 
 FM key-ups transmit normally, as on the TH-D75; only DV/DR key-ups go to the host. The CAT port keeps working
 alongside (MMDVM frames and CAT commands share it). Set 997 back to DMR Duplex or Simplex for normal over-the-air
 D-STAR and our digital modes.
 
-Tested with **DroidStar** on macOS (USB) through the REF001 E echo: the key-up reached the reflector with the
-transmitter off and the echo played back on band A. The no-RF key-up was also verified with a hotspot log and a HackRF
+Tested through the REF001 E echo with **BlueDV Connect** on an Android tablet (Bluetooth) and **DroidStar** on macOS
+(USB): the key-up reached the reflector with the transmitter off and the echo played back on band A. The no-RF key-up was also verified with a hotspot log and a HackRF
 scan (`tools/rfoff_watch.py`, `tools/rf_power.py`); `tools/mmdvm_test.py` checks the protocol. Tips:
 - On macOS pick the `cu.usbmodem…` port, not `tty.usbmodem…`. DroidStar keeps the port open after Disconnect:
   quit and restart it instead of reconnecting.
 - A DPlus (REF) reflector answers **BUSY** to a second link with the same callsign from the same internet address,
   for example while your hotspot is linked to it. DroidStar then sends headers with blank RPT1/RPT2 and nothing
   comes back. Unlink the hotspot first, or use another reflector.
-- BlueDV for iPad/Mac can't reach the D74 (it only sees Bluetooth LE devices). BlueDV for Windows and MMDVMHost
-  have not been tried yet.
+- BlueDV for iPad/Mac can't reach the D74 (it only sees Bluetooth LE devices), and macOS drops the D74's Bluetooth
+  serial link whenever a program closes the port: on a Mac, use USB.
 
 ### SD card (optional)
 

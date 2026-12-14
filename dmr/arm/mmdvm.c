@@ -93,19 +93,50 @@ static void term_frame(const uint8_t *p)
    (hook.c term_tx_tap) while terminal mode is on; the TX header is the one the radio wrote for its DSP */
 #define TX_HDR ((const volatile uint8_t *)0x80000644u)
 static uint8_t mm_port;                         /* port the host last used */
+static void mlog(unsigned dir, unsigned port, uint8_t cmd, unsigned len, const volatile uint8_t *p);
 static void tx_out(uint8_t cmd, const volatile uint8_t *p, unsigned n)   /* own buffer: DSP-control task */
 {
     uint8_t f[48];
     unsigned i;
     f[0] = 0xE0; f[1] = (uint8_t)(n + 3); f[2] = cmd;
     for (i = 0; i < n; i++) f[3 + i] = p[i];
+    mlog(1, mm_port, cmd, n, p);
     PORT_OUT(SRC_COM, f, n + 3, mm_port);
+}
+/* D-STAR header CRC (CCITT, reflected 0x8408, init 0xFFFF, inverted; little-endian at bytes 39..40) */
+static void hdr_crc(uint8_t *h)
+{
+    uint16_t crc = 0xFFFFu;
+    unsigned i, k;
+    for (i = 0; i < 39; i++) {
+        crc ^= h[i];
+        for (k = 0; k < 8; k++) crc = (crc & 1u) ? (uint16_t)((crc >> 1) ^ 0x8408u) : (uint16_t)(crc >> 1);
+    }
+    crc ^= 0xFFFFu;
+    h[39] = (uint8_t)crc; h[40] = (uint8_t)(crc >> 8);
+}
+/* The header for the host: the radio's TX header (MY, suffix, UR as set on the radio), sent as a DV-mode header:
+   flags 0 (no repeater bit), RPT1 = RPT2 = "DIRECT" (the host addresses it to its reflector; a DR route to a hotspot
+   must not leak into it), with a valid CRC (the CRC bytes in the TX header buffer are stale: the DSP computes the
+   on-air CRC itself; BlueDV drops headers with a bad CRC). */
+static void host_header(uint8_t *h)
+{
+    static const char direct[8] = { 'D', 'I', 'R', 'E', 'C', 'T', ' ', ' ' };
+    unsigned i;
+    for (i = 0; i < 41; i++) h[i] = TX_HDR[i];
+    h[0] = 0; h[1] = 0; h[2] = 0;
+    for (i = 0; i < 8; i++) { h[3 + i] = (uint8_t)direct[i]; h[11 + i] = (uint8_t)direct[i]; }
+    hdr_crc(h);
 }
 void mmdvm_tx_frame(const volatile uint8_t *d)
 {
     if (!mmdvm_term) return;
     if (d[0] & 2u) { tx_out(CMD_DSTAR_EOT, d, 0); return; }
-    if (d[0] & 1u) tx_out(CMD_DSTAR_HDR, TX_HDR, 41);
+    if (d[0] & 1u) {
+        uint8_t h[41];
+        host_header(h);
+        tx_out(CMD_DSTAR_HDR, h, 41);
+    }
     tx_out(CMD_DSTAR_DATA, d + 1, 12);
 }
 
@@ -130,12 +161,34 @@ void mmdvm_dsp_req(const volatile uint8_t *d)
 
 static uint8_t out[260];
 
+/* debug traffic log (read with thd74dbg peek): 8-byte entries {dir (0 host->radio, 1 radio->host), port, cmd, len,
+   RX/TX flag 0xC235D580 (2 = transmitting), b0, b1, run count}; runs of the same dir+cmd (voice data) are collapsed
+   into one entry; status polls/replies are not logged. catlog: CAT bytes from the host, in order. */
+uint8_t mmlog[256][8];
+uint32_t mmlog_n;
+uint8_t catlog[512];
+uint32_t catlog_n;
+static void mlog(unsigned dir, unsigned port, uint8_t cmd, unsigned len, const volatile uint8_t *p)
+{
+    uint8_t *e;
+    if (cmd == 0x01) return;                                       /* GET_STATUS and its reply */
+    if (mmlog_n) {
+        e = mmlog[(mmlog_n - 1u) & 255u];
+        if (e[0] == dir && e[2] == cmd && (cmd == 0x11 || cmd == 0x70)) { if (e[7] < 255) e[7]++; return; }
+    }
+    e = mmlog[mmlog_n++ & 255u];
+    e[0] = (uint8_t)dir; e[1] = (uint8_t)port; e[2] = cmd; e[3] = (uint8_t)len;
+    e[4] = *(volatile uint8_t *)0xC235D580u;
+    e[5] = len > 0 ? p[0] : 0; e[6] = len > 1 ? p[1] : 0; e[7] = 1;
+}
+
 static void send(unsigned port, uint8_t cmd, const uint8_t *p, unsigned n)
 {
     unsigned i;
     if (n > 252) n = 252;
     out[0] = 0xE0; out[1] = (uint8_t)(n + 3); out[2] = cmd;
     for (i = 0; i < n; i++) out[3 + i] = p[i];
+    mlog(1, port, cmd, n, p);
     PORT_OUT(SRC_COM, out, n + 3, port);
 }
 static void ack(unsigned port, uint8_t cmd) { send(port, CMD_ACK, &cmd, 1); mmdvm_cnt[2]++; }
@@ -175,6 +228,7 @@ static void frame(unsigned port, const uint8_t *f, unsigned len)
     unsigned n = len - 3, i;
     uint8_t cmd = f[2];
     mmdvm_cnt[1]++;
+    mlog(0, port, cmd, n, p);
     switch (cmd) {
     case CMD_GET_VERSION: {
         uint8_t v[1 + sizeof version_desc];
@@ -184,9 +238,12 @@ static void frame(unsigned port, const uint8_t *f, unsigned len)
         break;
     }
     case CMD_GET_STATUS: {
+        /* as the TH-D75 (research/mmdvm_modem.md: E0 0A 01 01 01 tx 7F 00 00 00): in terminal mode the state is always
+           D-Star (BlueDV Connect never sends SET_MODE and holds its network audio while the modem reads idle) and the
+           space at most 127 (a host may read the byte as signed) */
         uint16_t space = mmdvm_term ? (uint16_t)(FIFO_N - (uint16_t)(fifo_wr - fifo_rd)) : (uint16_t)(LB_MAX - lb_n);
-        uint8_t s[7] = { MODE_DSTAR_BIT, st_mode, (uint8_t)(st_tx ? 0x01 : 0x00),
-                         (uint8_t)(space > 255 ? 255 : space), 0, 0, 0 };
+        uint8_t s[7] = { MODE_DSTAR_BIT, mmdvm_term ? 1u : st_mode, (uint8_t)(st_tx ? 0x01 : 0x00),
+                         (uint8_t)(space > 127 ? 127 : space), 0, 0, 0 };
         send(port, CMD_GET_STATUS, s, sizeof s);
         break;
     }
@@ -235,6 +292,7 @@ void mmdvm_com(uint8_t *m)
             if (asm_[port].n == 0) {
                 if (c == 0xE0) { asm_[port].buf[0] = c; asm_[port].n = 1; continue; }
                 d[k++] = c;                                        /* CAT byte */
+                catlog[catlog_n++ & 511u] = c;
                 continue;
             }
             /* length byte */

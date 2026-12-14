@@ -114,6 +114,14 @@ def main():
             cur['eot'] = True
     for i, c in enumerate(calls):
         h = c['hdr']
+        crc = 0xFFFF
+        for x in h[:39]:
+            crc ^= x
+            for _ in range(8):
+                crc = (crc >> 1) ^ 0x8408 if crc & 1 else crc >> 1
+        crc ^= 0xFFFF
+        print(f'  header flags {h[0]:02x} RPT2 {h[3:11].decode(errors="replace")!r} RPT1 {h[11:19].decode(errors="replace")!r} '
+              f'CRC {"ok" if h[39:41] == bytes([crc & 0xFF, crc >> 8]) else "BAD"}')
         print(f'host call {i + 1}: MY {h[27:35].decode(errors="replace")!r} UR {h[19:27].decode(errors="replace")!r} '
               f'{c["n"]} frames ({c["n"] * 0.02:.2f} s), EOT {c.get("eot", False)}')
     if calls:
