@@ -3,6 +3,14 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## Installer (2026-12-17)
+
+The firmware is still V0.06b.
+
+- **Installer** (`python3 install.py`): give it Kenwood's V1.11 updater and it guides you through the whole installation. No
+  compilers needed. `--stock` puts Kenwood's firmware back.
+- The flashing tool tries again when the radio misses the first command, and says what to do if it can't connect.
+
 ## V0.06b (2026-12-17)
 
 ### Check this before you update

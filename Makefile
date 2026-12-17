@@ -2,6 +2,7 @@
 #
 #   make            -> build/opend74_dsp.bin (DATA_00E0, DSP) + build/opend74_fw.bin (FIRMWARE, ARM)
 #   make dsp | arm  -> one of them
+#   make patch     -> firmware/opend74.patch from those two images (what install.py uses; no Kenwood code inside)
 #   make editor    -> codeplug editor at http://127.0.0.1:7474 (editor/)
 #   make flash-dsp PORT=/dev/cu.usbmodemXXXX   (radio in programming mode: PTT + 1 at power-on)
 #   make flash-arm PORT=/dev/cu.usbmodemXXXX
@@ -39,6 +40,9 @@ flash-arm:
 	@test -n "$(PORT)" || { echo "give PORT=/dev/cu.usbmodemXXXX"; exit 1; }
 	$(PY) tools/thd74flash.py flashstock --port $(PORT) --firmware $(FW_IMAGE) --execute
 
+patch:
+	$(PY) tools/od74patch.py make re/v111 $(FW_IMAGE) $(DSP_IMAGE) firmware/opend74.patch
+
 editor:
 	$(PY) editor/editor.py
 
@@ -46,4 +50,4 @@ clean:
 	$(MAKE) -C dmr/dsp clean
 	$(MAKE) -C dmr/arm clean
 
-.PHONY: all dsp arm flash-dsp flash-arm editor clean
+.PHONY: all dsp arm flash-dsp flash-arm patch editor clean

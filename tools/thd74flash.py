@@ -477,40 +477,68 @@ def _report(ok, what, path, data, ca, t0, detail, next_step):
     print(bar)
 
 
+def _open_session(r, tries=3):
+    """First commands after the hello, before anything is erased. The loader answers 0x30 only until it has accepted
+    it and silently ignores repeats, so resending is safe. If every try is silent the reply may have been the part
+    that was lost: 0xA0 is answered only once 0x30 was accepted, so it decides."""
+    for i in range(tries):
+        r.send(Message(0x30, nouns=b"\x00"))
+        try:
+            r.expect_ok()
+            break
+        except TimeoutError:
+            if i + 1 < tries:
+                print("      no answer, trying again", flush=True)
+    r.send(Message(0xA0)); r.expect_ok()
+
+
 def _flash_sequence(args, what, path, data, setup, cb_bytes, cb_setup, zz_setup, magic, label):
     """Shared programming sequence (FIRMWARE or a data segment): handshake, erase, stream, verify $CA,
     CHECKBYTES + FINAL_ZZZ overlays, COMPLETE_UPDATE. The bytes on the wire are those of the original
     flashstock/flashseg sequences; only the console output differs."""
+    brief = getattr(args, "brief", False)               # install.py: progress bar only, errors as exceptions
+    say = (lambda *a, **k: None) if brief else print
+    step = (lambda *a: None) if brief else _step
     t0 = time.monotonic()
     ca = segment_ca(data, len(data))
     detail = []
 
-    def fail(step, why, advice):
-        _report(False, what, path, data, ca, t0, detail + [("failed at", step), ("reason", why)], advice)
+    def fail(where, why, advice):
+        if brief:
+            r.close()
+            raise RuntimeError(why)
+        _report(False, what, path, data, ca, t0, detail + [("failed at", where), ("reason", why)], advice)
         r.close()
         return 2
 
-    if not sys.stdin.isatty():
+    if not brief and not sys.stdin.isatty():
         print()                                         # piped confirmation: end the prompt line
-    _step(1, "Connecting to the radio (programming mode)")
+    step(1, "Connecting to the radio (programming mode)")
     r = Radio(args.port)
     if r.detect_mode() != "FWPROG":
         raise SystemExit("not in FWPROG mode (boot ON+PTT+1)")
-    k = r.enter_encrypted(magic)
-    r.send(Message(0x30, nouns=b"\x00")); r.expect_ok()
-    r.send(Message(0xA0)); r.expect_ok()
-    r.send(Message(0x31)); r.recv()                     # info
+    try:
+        k = r.enter_encrypted(magic)
+        _open_session(r)
+        r.send(Message(0x31)); r.recv()                 # info
+    except (RuntimeError, TimeoutError) as e:
+        r.close()
+        if brief:
+            raise RuntimeError(f"the radio did not complete the connection ({e}). Nothing was erased.")
+        raise SystemExit(f"\nThe radio did not complete the connection ({e}).\n"
+                         "Nothing was erased or written. Turn the radio fully off, hold PTT + 1 while turning it on,\n"
+                         "and run the same command again. Programming mode accepts one connection per power-on.")
     r.send(Message(0x33, nouns=b"\x0a\x01")); r.expect_ok()   # ack-each-packet mode (flow control)
     # NOTE: deliberately NOT sending 0x33 BAUD_AND_ACK. On USB CDC it requests a
     # baud switch (D75 set_baud); without matching it the data phase garbles.
-    print(f"      connected (encrypted link, key {k:#04x}, per-chunk acknowledge)")
+    say(f"      connected (encrypted link, key {k:#04x}, per-chunk acknowledge)")
 
-    _step(2, f"Erasing {label} ({len(data) // 1024} KB)")
+    step(2, f"Erasing {label} ({len(data) // 1024} KB)")
     r.send(setup); m = r.recv()
     r.send(Message(0x42)); r.expect_ok(tmax=40)         # erase
-    print("      erased")
+    say("      erased")
 
-    _step(3, f"Writing {label}")
+    step(3, f"Writing {label}")
     tw = time.monotonic()
     nak = _send_chunks(r, data, chunk=args.chunk, progress=Progress(len(data)))
     if nak:
@@ -520,14 +548,14 @@ def _flash_sequence(args, what, path, data, setup, cb_bytes, cb_setup, zz_setup,
     tw = time.monotonic() - tw
     detail.append(("written", f"{len(data) // 1024} KB in {_fmt_t(tw)} ({len(data) / 1024 / max(tw, 1e-3):.1f} KB/s)"))
 
-    _step(4, "Verifying (the radio recomputes the checksum over flash)")
+    step(4, "Verifying (the radio recomputes the checksum over flash)")
     r.send(Message(0x45))
     m = r.recv(tmax=30)
     if not (m["verb"] == 0x46 and m["nouns"][:1] == b"\x00"):
         return fail("4/5 verify", f"radio reported a checksum mismatch (0x46 nouns {m['nouns'].hex()})",
                     f"Nothing was committed. Re-enter programming mode (PTT+1) and flash again, or flash the "
                     f"last known-good image.")
-    print(f"      OK: the radio's checksum matches ($CA {ca:#06x})")
+    say(f"      OK: the radio's checksum matches ($CA {ca:#06x})")
     detail.append(("verified", "radio confirmed the checksum of the written data"))
 
     def read_opt(tmax=8.0):
@@ -536,7 +564,7 @@ def _flash_sequence(args, what, path, data, setup, cb_bytes, cb_setup, zz_setup,
         except TimeoutError:
             return None
 
-    _step(5, "Finalizing (boot markers + complete)")
+    step(5, "Finalizing (boot markers + complete)")
     r.send(cb_setup); r.recv()
     _overlay_43(r, 0x62, cb_bytes)
     m1 = read_opt()
@@ -549,9 +577,11 @@ def _flash_sequence(args, what, path, data, setup, cb_bytes, cb_setup, zz_setup,
         f"replies {m1 and hex(m1['verb'])} / {m2 and hex(m2['verb'])}"
     done = "acknowledged" if (m3 and m3["verb"] == 0x06) else \
         ("no reply (the radio may already show Completed)" if not m3 else f"reply {m3['verb']:#04x}")
-    print(f"      boot markers {marks}; update complete {done}")
+    say(f"      boot markers {marks}; update complete {done}")
     detail.append(("finalized", f"boot markers {marks}; complete {done}"))
     r.close()
+    if brief:
+        return 0
     _report(True, what, path, data, ca, t0, detail,
             "Power-cycle the radio (turn it off and on normally). It stays in programming mode until then.")
     return 0
@@ -576,14 +606,15 @@ def cmd_flashstock(args):
                        erase_len=0, cl=0))
     zz_setup = Message(0x40, nouns=build_40_setup(0x60200040, len(ZZZ_BYTES), 0, zz_field,
                        erase_len=0, cl=0))
-    print(f"ARM firmware (FIRMWARE segment): {args.firmware}")
-    print(f"  {len(fw):,} bytes, version field {vstr.decode('latin1', 'replace').strip(chr(0) + ' ')!r}, "
+    say = (lambda *a: None) if getattr(args, "brief", False) else print
+    say(f"ARM firmware (FIRMWARE segment): {args.firmware}")
+    say(f"  {len(fw):,} bytes, version field {vstr.decode('latin1', 'replace').strip(chr(0) + ' ')!r}, "
           f"$CA {ca:#06x}, CHECKBYTES {cb_bytes.hex()}")
 
     if not args.execute:
         print("\nDRY RUN \u2014 nothing sent. Add --execute to flash.")
         return 0
-    if input(f'\nType "{CONFIRM}" to flash: ').strip() != CONFIRM:
+    if not getattr(args, "brief", False) and input(f'\nType "{CONFIRM}" to flash: ').strip() != CONFIRM:
         print("aborted."); return 1
     magic, kk = choose_clean_magic(fw)
     return _flash_sequence(args, "ARM firmware (FIRMWARE segment)", args.firmware, fw, fw_setup, cb_bytes,
@@ -619,12 +650,13 @@ def cmd_flashseg(args):
     cb_setup = Message(0x40, nouns=build_40_setup(0x60200062, len(cb_bytes), 0, cb_field, erase_len=0, cl=0))
     zz_setup = Message(0x40, nouns=build_40_setup(0x60200040, len(ZZZ_BYTES), 0, zz_field, erase_len=0, cl=0))
     what = SEG_LABELS.get(name, name)
-    print(f"{what}: {args.image}")
-    print(f"  {len(data):,} bytes to flash {mem_addr:#010x}, segment id {segid}, $CA {ca:#06x}")
+    say = (lambda *a: None) if getattr(args, "brief", False) else print
+    say(f"{what}: {args.image}")
+    say(f"  {len(data):,} bytes to flash {mem_addr:#010x}, segment id {segid}, $CA {ca:#06x}")
     if not args.execute:
         print("\nDRY RUN \u2014 nothing sent. Add --execute to flash.")
         return 0
-    if input(f'\nType "{CONFIRM}" to flash: ').strip() != CONFIRM:
+    if not getattr(args, "brief", False) and input(f'\nType "{CONFIRM}" to flash: ').strip() != CONFIRM:
         print("aborted."); return 1
     magic, k = choose_clean_magic(data)
     return _flash_sequence(args, what, args.image, data, seg_setup, cb_bytes, cb_setup, zz_setup, magic,

@@ -31,7 +31,7 @@ segments, and the radio keeps every stock feature.
 - [Important](#important)
 - [How it works](#how-it-works-short)
 - [Using it](#using-it) · [Codeplug editor](#codeplug-editor)
-- [Build](#build) · [Flash](#flash) · [Troubleshooting](#troubleshooting)
+- **[Install](#install)** · [Build from source](#build) · [Flash by hand](#flash) · [Troubleshooting](#troubleshooting)
 - [Changelog](CHANGELOG.md) · [Repository layout](#repository-layout) · [Credits](#credits-and-references) · [Licence](#licence)
 
 ## Features
@@ -73,7 +73,8 @@ Also included:
 - **SD-card logs:** last-heard and received pages, as CSV.
 - **A full-screen power-on logo**, replaceable with any 240 × 180 image.
 - **A single-band status strip** for the hidden band.
-- **A flashing tool** for macOS / Linux with a progress bar, radio-side checksum verification and a clear summary.
+- **A one-command installer**: give it Kenwood's V1.11 updater and it guides you through the rest, with nothing to compile.
+  See [Install](#install).
 
 > **Status:** hobby modifications, tested on one TH-D74A against an MMDVM duplex hotspot: parrots and echoes for
 > every mode, and BrandMeister for DMR. Expect rough edges, and read [Known issues](#known-issues) first.
@@ -230,10 +231,10 @@ The codeplug editor, with made-up channels:
   so a bad image can always be replaced from programming mode (**PTT + 1** at power-on). That includes the stock
   segments or Kenwood's own Windows updater. Even so, nothing here is endorsed by Kenwood, and it can void your
   warranty.
-* **No Kenwood firmware is included or distributed.** You need the official TH-D74 V1.11 updater. The build extracts
+* **No Kenwood firmware is included or distributed.** You need a copy of Kenwood's TH-D74 V1.11 updater. The installer or build extracts
   the stock segments from it and patches them locally. The resulting images contain Kenwood's code: do not
   redistribute them.
-* **Codec patents:** AMBE+2 voice is decoded and encoded with open-source code (mbelib, mbelib-neo), and P25's IMBE
+* **Codec patents:** this repository contains these codecs as source and, in `firmware/opend74.patch`, compiled. AMBE+2 voice is decoded and encoded with open-source code (mbelib, mbelib-neo), and P25's IMBE
   voice is decoded with code derived from mbelib and encoded by re-quantizing the D-STAR voice model. Some
   jurisdictions may still have active patents on it (mbelib-neo's documentation names US 8,359,197). Check what
   applies to you.
@@ -495,7 +496,38 @@ Tested with an MMDVM duplex hotspot.
   talkgroup 10. Tested: BER 0.4% into an MMDVM duplex hotspot.
 - **POCSAG:** pages come from DAPNET through the hotspot, usually on 439.9875 MHz.
 
+## Install
+
+You need:
+- your TH-D74 with a charged battery, and a USB **data** cable;
+- a copy of Kenwood's **TH-D74 V1.11** updater (`TH-D74_V111_E.zip` or `TH-D74_V111_e.exe`). Kenwood no longer offers it and
+  it can't be included here, so you have to find one yourself. The installer refuses a wrong or changed file;
+- Python 3.9 or newer. There is nothing to compile.
+
+1. Save your memories (MCP-D74, or the SD card export).
+2. [Download OpenD74](https://github.com/cspencer49519/OpenD74/archive/refs/heads/main.zip) and unpack it.
+3. Connect the radio and turn it on normally.
+4. In a terminal window, in the OpenD74 folder, run:
+
+```sh
+python3 install.py
+```
+
+It looks for the updater in this folder and in Downloads, or asks you to drag it into the window. Then it checks your radio,
+tells you when to press what, and installs both parts. It takes about 3 minutes. If something is interrupted, run it again.
+
+- **Back to Kenwood's firmware:** `python3 install.py --stock`
+- **Try it without touching the radio:** `python3 install.py --check`
+- The first run may download `pyserial`, Python's serial port library, into `.venv` in this folder.
+- The radio must be on V1.11 (or any OpenD74 version). The installer checks this.
+- Tested on one TH-D74A from macOS. Linux, Windows (`py install.py`) and `--stock` on a real radio are untested.
+
+The installer uses `firmware/opend74.patch`, which holds only OpenD74's own code. Your copy of the updater supplies the rest.
+
 ## Build
+
+Only needed if you want to change the code or the power-on logo.
+
 
 The build runs on macOS and on Linux, including Ubuntu under Windows WSL. It needs:
 - Python 3 with a virtual environment;
@@ -525,7 +557,7 @@ scripts/build_toolchain.sh            # uses gcc/g++ and nproc on Linux automati
 `build_toolchain.sh` were macOS-only: they used clang and `sysctl -n hw.ncpu`, and needed hand edits (`gcc`/`g++`,
 `make -j4`) on Linux. The current script handles both.
 
-Get Kenwood's official **TH-D74 V1.11** updater (`TH-D74_V111_e.exe`) and extract its segments:
+Get a copy of Kenwood's **TH-D74 V1.11** updater (`TH-D74_V111_e.exe`, see [Install](#install)) and extract its segments:
 
 ```sh
 .venv/bin/python tools/thd74fw.py extract TH-D74_V111_E/TH-D74_V111_e.exe re/v111
@@ -546,6 +578,8 @@ make arm LOGO=                               # stock KENWOOD logo
 ```
 
 ## Flash
+
+This is the manual way, for images you built yourself. Otherwise use the [installer](#install).
 
 OpenD74 is **two firmware images, and you must flash both**:
 
@@ -611,7 +645,8 @@ Notes:
 |---|---|
 | `detect` reports `PCRIG` | The radio is running normally. Power off, then hold **PTT + 1** while powering on. |
 | No `/dev/cu.usbmodem*` port | USB cable (data, not charge-only), the radio is powered on, and macOS USB permission prompts. |
-| Flash fails part-way | Re-enter programming mode and flash again. The bootloader is never touched. |
+| Flash fails part-way, or the radio does not answer | Turn the radio off, start it with **PTT + 1** again and repeat. Each flash needs a fresh start: programming mode accepts one connection per power-on. The bootloader is never touched. |
+| The radio still looks stock after flashing | Both parts are needed. With only the DSP part, nothing visible changes. |
 | Radio stuck at boot after a DSP flash | Flash the last good DSP image, or the stock `DATA_00E0`. Always build the DSP clean (`make dsp` does). |
 | Digital channel stays silent | Memory name prefix or UR call (see [Using it](#using-it)); the hotspot mode is enabled; the color code (menu 992 or `CC7` in the name), RAN or CAN matches. |
 | DMR key-ups wake the hotspot but no call follows | Fixed in V0.06b for single-band mode. On older versions, switch to dual band with [F], [A/B]. |
@@ -633,6 +668,8 @@ dmr/                     receivers / transmitters (freestanding C, host + DSP):
                          IMBE encoder (re-quantizes the D-STAR voice model)
   codec2/                Codec2 3200 subset (LGPL-2.1) + staged decoder/encoder for the DSP
   test/                  host tests (some need reference clones under ref/, see dmr/test/Makefile)
+install.py               installer: Kenwood's updater + firmware/opend74.patch -> radio
+firmware/                OpenD74's changes as a patch (no Kenwood code), made by `make patch`
 editor/                  codeplug editor: local web page, channel format, radio link, tests
 tools/                   flasher, firmware container, CAT / debug clients, patchers, analysis helpers
 re/                      reverse-engineering notes, Ghidra scripts and decompile excerpts (V1.11)
