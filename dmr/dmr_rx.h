@@ -94,6 +94,13 @@ typedef struct {
     float    fofs_sum;
     uint32_t fofs_n;
     float    fofs_g, fofs_c;         /* last checked fit: gain and offset (matched-filter units) */
+    /* colour code: from the slot type of data bursts and the EMB of voice bursts B..F. Both timeslots of a carrier
+       share it. cc_want >= 0: voice and link control of any other colour code are dropped (the caller sets it) */
+    int      cc_want;            /* -1 = any */
+    int      cc_rx;              /* received colour code, -1 = unknown */
+    int      cc_alt;             /* a different one seen once (two in a row change cc_rx) */
+    uint32_t cc_t;               /* sample time it was last confirmed */
+    uint32_t n_cc_drop;          /* bursts dropped for it */
     uint32_t (*tsc)(void);       /* optional cycle counter for profiling */
     uint32_t dec_cyc_max;        /* worst burst-decode cycles */
     dmr_voice_cb voice_cb;
@@ -104,6 +111,9 @@ typedef struct {
 void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void *ctx);
 void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n);
 void dmr_rx_restart(dmr_rx_t *rx);   /* after skipping input (idle band) */
+/* a clean 33-byte burst from an MMDVM host (terminal mode): voice (burst 0 = A .. 5 = F) -> voice_cb; a data burst
+   (voice = 0) with an LC header / terminator -> lc_cb */
+void dmr_rx_bits(dmr_rx_t *rx, const uint8_t b[33], int voice, int burst);
 /* register an extra sync pattern (symbols +-3/+-1, oldest first, len <= 24); returns its index (aux_on[]), -1 on error */
 int  dmr_rx_add_sync(dmr_rx_t *rx, const signed char *sym, int len, float thr, dmr_aux_cb cb, void *ctx);
 

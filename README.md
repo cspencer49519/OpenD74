@@ -30,15 +30,15 @@ segments, and the radio keeps every stock feature.
 - [Known issues](#known-issues)
 - [Important](#important)
 - [How it works](#how-it-works-short)
-- [Using it](#using-it)
+- [Using it](#using-it) · [Codeplug editor](#codeplug-editor)
 - [Build](#build) · [Flash](#flash) · [Troubleshooting](#troubleshooting)
-- [Repository layout](#repository-layout) · [Credits](#credits-and-references) · [Licence](#licence)
+- [Changelog](CHANGELOG.md) · [Repository layout](#repository-layout) · [Credits](#credits-and-references) · [Licence](#licence)
 
 ## Features
 
 | Mode | Receive | Transmit | Voice codec |
 |---|---|---|---|
-| DMR (Tier II) | yes, caller ID + talkgroup names | yes (group / private call, TS1/TS2) | AMBE+2 |
+| DMR (Tier II) | yes, caller ID + talkgroup names | yes (group / private call, TS1/TS2, color code) | AMBE+2 |
 | YSF / System Fusion (V/D mode 2) | yes | yes (DG-ID) | AMBE+2 |
 | NXDN48 | yes | yes (talk group / unit call, RAN) | AMBE+2 |
 | M17 | yes | yes | Codec2 3200 |
@@ -52,8 +52,11 @@ Also included:
 
 - **Dual D-STAR receive, as on the TH-D75.** Both bands can be in DV (or one in DV and the other in DR) and both
   decode D-STAR at the same time; the voices are mixed (menu 910 balance).
-- **MMDVM terminal mode, as the TH-D75's Reflector Terminal Mode.** The radio acts as an MMDVM modem on USB or
-  Bluetooth for BlueDV or MMDVMHost: D-STAR from the reflector plays on band A, and PTT sends your voice to the host
+- **A codeplug editor** for the computer that knows every mode: it reads the radio over USB, edits channels with proper
+  fields for talkgroup, timeslot, color code, RAN and DG-ID, and writes them back. See
+  [Codeplug editor](#codeplug-editor).
+- **MMDVM terminal mode, as the TH-D75's Reflector Terminal Mode, and beyond it.** The radio acts as an MMDVM modem on
+  USB or Bluetooth: D-STAR, DMR, YSF, P25 and NXDN from the host play on band A, and PTT sends your voice to the host
   with the transmitter **off** (menu 997). See [MMDVM terminal mode](#mmdvm-terminal-mode-bluedv-mmdvmhost).
 - **MMDVM hotspot mode, as the TH-D75's DV Gateway hotspot.** The same USB/Bluetooth modem link with the transmitter
   **on**: band A becomes the RF side of a D-STAR hotspot. Calls from the host go out on band A's frequency (the radio
@@ -63,10 +66,9 @@ Also included:
   call picks the mode.
 - **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
-- **Menu items** for DMR ID, NXDN ID, Pager RIC, Digital TX Trim, Hotspot / Terminal and P25 NAC (Configuration → System
-  993–998); menu 991
-  shows the OpenD74
-  version (V0.05b, also shown as "Current Version" in programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
+- **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, Hotspot / Terminal and P25 NAC
+  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V0.06b, also shown as "Current Version" in
+  programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
 - **SD-card logs:** last-heard and received pages, as CSV.
 - **A full-screen power-on logo**, replaceable with any 240 × 180 image.
@@ -125,12 +127,31 @@ from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are b
       <br>turns hotspot mode on</sub></td>
     <td align="center"><img src="docs/images/hot_main.png" width="240"><br><sub><b>Hotspot mode</b>: band A in DV,
       <br>the UR line reads MMDVM HOTSPOT</sub></td>
-    <td></td>
+    <td align="center"><img src="docs/images/ur_colorcode.png" width="240"><br><sub><b>DMR color code</b>: shown on the
+      <br>UR line when it is not 1</sub></td>
+  </tr>
+</table>
+
+The codeplug editor, with made-up channels:
+
+<table>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/images/editor_channels.png" width="720"><br><sub><b>Channels</b>: every
+      mode with its own fields</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/editor_edit.png" width="355"><br><sub><b>Editing</b> a DMR channel</sub></td>
+    <td align="center"><img src="docs/images/editor_write.png" width="355"><br><sub><b>Writing</b>: only the listed channels
+      change</sub></td>
   </tr>
 </table>
 
 ## Known issues
 
+- **Turn menu 617 FM Auto Det. on DV on.** On a DV channel, received DMR, YSF, NXDN, M17 and P25 voice takes its
+  volume from the radio's own audio path, and with this setting off that path stays closed: the call decodes but
+  plays silently unless you hold MONITOR. Opening the squelch or turning digital squelch off does not help. A fix
+  that doesn't depend on this setting is planned.
 - **Set the digital TX frequency trim (menu 996).** The TH-D74's reference oscillator can be several hundred Hz
   off; on the test radio it is about 470 Hz low (≈ −1.1 ppm, within spec). D-STAR and FM don't mind, but MMDVM
   hotspots decode 4FSK badly that far off: the hotspot hears the DMR wake-up, then sees about 15% BER or nothing.
@@ -181,9 +202,16 @@ from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are b
   When the radio is switched off with both bands digital, band B comes back in FM (the stock power-on check, kept
   as a safety net for now). With band A in DR, [MODE] on band B goes to DV. The received-call pop-up shows the
   most recent call, as on the TH-D75.
-- **MMDVM terminal mode is D-STAR only, and new.** Tested with BlueDV Connect (Android, Bluetooth) and DroidStar
-  (macOS, USB); BlueDV for Windows and MMDVMHost are not tested yet. While 997 =
-  MMDVM Terminal, DV/DR key-ups never go on the air, including APRS/D-PRS beacons sent in DV.
+- **In MMDVM terminal mode, DMR and NXDN are not tested yet.** D-STAR, YSF and P25 have been tested with echoes and
+  parrots. D-STAR was tested with BlueDV Connect (Android, Bluetooth) and DroidStar (macOS, USB), YSF and P25 with a
+  macOS client that embeds MMDVMHost. BlueDV for Windows is not tested. While 997 = MMDVM Terminal, DV/DR key-ups
+  never go on the air, including APRS/D-PRS beacons sent in DV.
+- **The display may stay dark when you key up in terminal mode** in DMR, YSF, P25 or NXDN. Over the air it lights as usual.
+- **Watch for freezes during terminal-mode key-ups.** Test builds before V0.06b froze a few times. The likely cause, a task
+  stack that was too small, is fixed, and about 30 key-ups since then ran without a freeze. If yours freezes, wait 40
+  seconds before you pull the battery (a watchdog may restart it), and please report it.
+- **Set the mic to Medium** (menu 112 Mic Sensitivity) for DMR, YSF and NXDN. On High, a parrot that checks levels
+  called the audio too loud. Versions before V0.06b sent these modes 6 dB too quiet.
 - **MMDVM hotspot mode is D-STAR only, and new.** So far it is tested only with `tools/mmdvm_test.py` as the host.
   MMDVMHost / Pi-Star / WPSD with the D74 as their modem should work, but are untested. It needs band A in **DV**
   (not DR). A call that starts within about 0.2 s of the hotspot's own transmission ending (for example a reflector
@@ -270,7 +298,8 @@ our mode targets (for example `TG91`) listens for that mode instead.
 
 The UR line then shows the target, for example `DMR TG91 TS2` or a talkgroup name from the SD card. Set your IDs
 under **Menu → Configuration → System**:
-- **993 DMR ID**;
+- **992 DMR Color Code**: 0 to 15, 1 by default; see [DMR color code](#dmr-color-code-and-the-codeplug);
+- **993 DMR ID**: your own ID from [RadioID.net](https://radioid.net). DMR and P25 need it: without one, PTT sends D-STAR;
 - **994 NXDN ID**;
 - **995 Pager RIC**: only pages to this RIC pop up; 0 shows all;
 - **996 Digital TX Trim**: see [Known issues](#known-issues);
@@ -278,6 +307,31 @@ under **Menu → Configuration → System**:
   [MMDVM terminal mode](#mmdvm-terminal-mode-bluedv-mmdvmhost)) or **MMDVM Hotspot** (see
   [MMDVM hotspot mode](#mmdvm-hotspot-mode));
 - **998 P25 NAC**: **Auto** (the default) or a fixed NAC; see [Known issues](#known-issues).
+
+#### DMR color code and the codeplug
+
+A DMR repeater or hotspot ignores a call with the wrong color code, and the radio stays silent for a signal with the
+wrong one, as other DMR radios do. There are two ways to set it:
+- **Menu 992 DMR Color Code** is the radio-wide setting. It applies wherever the channel has none of its own.
+- **In the memory name**, for one channel: write `CC` and the number as a separate word. `TS1` or `TS2` sets the
+  timeslot the same way, which helps with 7-digit IDs that leave no room for `/1` in the UR call.
+
+The [codeplug editor](#codeplug-editor) has fields for both and writes the name and UR call for you. They are ordinary parts
+of a memory channel, so other programs such as MCP-D74 should be able to edit them too (not tested). This is what the radio
+makes of them:
+
+| Memory name | UR call | Result |
+|---|---|---|
+| `CITY RPT CC7` | `TG91` | TG 91, timeslot 2, color code 7 |
+| `LOCAL CC3 TS1` | `T3100123` | TG 3100123, timeslot 1, color code 3 |
+| `HOTSPOT` | `TG91/1` | TG 91, timeslot 1, color code from menu 992 |
+| `DMR CC7 RPT` (FM channel) | none | receives DMR with color code 7 |
+
+A `/1` or `/2` in the UR call takes precedence over the name. The UR line shows the color code when it is not 1, for
+example `TG92 TS2 CC7`. In MMDVM terminal mode the host's color code is used.
+
+> **Upgrading from V0.05b or earlier:** those versions always transmitted on color code 1 and played DMR with any color
+> code. If your repeater or hotspot uses another one, set it, or the radio will stay silent on it.
 
 **Starting a DMR call: just press PTT and hold it.** With 997 = DMR Duplex, the D74 "walks the repeater" like a
 commercial DMR radio:
@@ -308,8 +362,9 @@ write it as `PC25…`.
 
 ### MMDVM terminal mode (BlueDV, MMDVMHost)
 
-Like the TH-D75's Reflector Terminal Mode, the D74 can be the "modem" of a D-STAR reflector client on a PC or phone, with no
-hotspot and no RF:
+Like the TH-D75's Reflector Terminal Mode, the D74 can be the "modem" of a reflector client on a PC or phone, with no
+hotspot and no RF. D-STAR works with any of the clients below. DMR, YSF, P25 and NXDN need a host that sends MMDVM frames for
+those modes, such as MMDVMHost; put the band in DV and set the UR call to the mode's target (`YSF`, `P2510`, `TG91`…):
 
 1. Set **Menu → Configuration → System → 997 Hotspot / Terminal** to **MMDVM Terminal**. A DV or DR band's UR line then
    reads **MMDVM TERMINAL** (see [Screenshots](#screenshots)).
@@ -387,6 +442,39 @@ Your own DV/FM key-ups and terminal mode (transmitter off) were re-checked as un
 .venv/bin/python tools/mmdvm_test.py --hot --play voice.bin --mmdvm-order --pistar pi-star@pi-star.local \
     --msg "OpenD74 hotspot test" --listen 20 --save echo.bin
 ```
+
+### Codeplug editor
+
+Kenwood's MCP-D74 and other programs see a P25 or DMR channel as just "DV" with an odd UR call. OpenD74 has its own
+editor, a page that runs on your computer and opens in the browser:
+
+```sh
+make editor         # or: .venv/bin/python editor/editor.py      ->  http://127.0.0.1:7474
+```
+
+1. Connect the radio with USB, turn it on normally, and choose **Read radio** (about 8 seconds).
+2. Click a channel to edit it, or choose **Add channel**. Each mode shows only the fields it needs, and the editor refuses
+   anything the radio would not understand, such as a name with no room left for its `CC7`.
+3. Choose **Write to radio**. It lists the channels that will change and asks first. The radio restarts when it is done.
+
+**What it does to your radio.** It writes through the radio's own PC programming mode, and only the memory channels.
+Before writing it saves a backup in `backups/editor/` and checks that the radio still holds what was read. After writing it
+reads everything back. If someone changed a channel on the radio in the meantime, nothing is written, and you can read
+again and keep your edits.
+
+**D-STAR channels** can go **through a repeater or hotspot** (the radio's DR mode, with RPT1 and RPT2) or **direct**. A
+repeater or a duplex hotspot ignores a direct call; Pi-Star then logs "non repeater RF header received".
+
+**Limits for now**
+- The OpenD74 settings (IDs, color code, trim) are shown but not edited there: use the radio's menu.
+- It edits memories 0 to 999, not call channels, scan limits or the D-STAR repeater list.
+- It opens its own files only, not MCP-D74's `.d74` files, and it writes only changes to what it has just read from the
+  radio. It can't put a whole old backup back yet, so keep a copy of your radio's data made with MCP-D74 or the SD card
+  export too.
+- It is tested on macOS. Linux should work.
+
+The page is served to your own computer only. Codeplug files and backups contain your callsign and IDs, so be careful who
+you share them with.
 
 ### SD card (optional)
 
@@ -501,7 +589,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the OpenD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V0.05b**.
+   **Menu → Configuration → System → 991 Version** should show **V0.06b**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -514,7 +602,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows OpenD74's version (V0.05b). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows OpenD74's version (V0.06b). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
@@ -525,7 +613,10 @@ Notes:
 | No `/dev/cu.usbmodem*` port | USB cable (data, not charge-only), the radio is powered on, and macOS USB permission prompts. |
 | Flash fails part-way | Re-enter programming mode and flash again. The bootloader is never touched. |
 | Radio stuck at boot after a DSP flash | Flash the last good DSP image, or the stock `DATA_00E0`. Always build the DSP clean (`make dsp` does). |
-| Digital channel stays silent | Memory name prefix or UR call (see [Using it](#using-it)); the hotspot mode is enabled; the colour code / RAN / CAN match. |
+| Digital channel stays silent | Memory name prefix or UR call (see [Using it](#using-it)); the hotspot mode is enabled; the color code (menu 992 or `CC7` in the name), RAN or CAN matches. |
+| DMR key-ups wake the hotspot but no call follows | Fixed in V0.06b for single-band mode. On older versions, switch to dual band with [F], [A/B]. |
+| D-STAR: the hotspot ignores the call | The channel is direct (DV). Use DR mode, or set it in the [codeplug editor](#codeplug-editor) to go through a repeater or hotspot. |
+| Two memories suddenly hold the same channel | [F] then [MR] stores the current channel into another memory. Press [MR] alone to recall one. |
 | Hear noise on a digital channel | Another mode is on the frequency. Stock audio is muted only while a digital-only channel hears a signal we do not decode. |
 | Pager messages do not pop up | Menu 995 Pager RIC must match the page's RIC (0 = show every page). |
 | Talkgroup or caller names missing | `USERS.DB` / `TGS.DB` in `/KENWOOD/TH-D74/DMR/` on the microSD (`tools/dmrdb.py`). |
@@ -542,11 +633,13 @@ dmr/                     receivers / transmitters (freestanding C, host + DSP):
                          IMBE encoder (re-quantizes the D-STAR voice model)
   codec2/                Codec2 3200 subset (LGPL-2.1) + staged decoder/encoder for the DSP
   test/                  host tests (some need reference clones under ref/, see dmr/test/Makefile)
+editor/                  codeplug editor: local web page, channel format, radio link, tests
 tools/                   flasher, firmware container, CAT / debug clients, patchers, analysis helpers
 re/                      reverse-engineering notes, Ghidra scripts and decompile excerpts (V1.11)
 research/                protocol / UI / TX-path research and the roadmap
 scripts/build_toolchain.sh   tic6x-elf binutils + GCC
 docs/images/             README screenshots
+CHANGELOG.md             what changed in each version
 PLAN.md                  engineering log
 ```
 

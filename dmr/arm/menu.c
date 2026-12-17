@@ -70,6 +70,12 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013016f\n"
+    /* item 207: "DMR Color Code" (label 0x7F07), kind 0 = list editor 132 (trim.c): 0..15. Shown as 992 (below) */
+    "    .hword 0x7F07\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
     "    .text\n");
 
 /* text-editor item -> descriptor id map (stock pairs at 0xc005e614 + ours), 0xFFFF terminated */
@@ -210,12 +216,24 @@ void nac_set(const char *buf)                   /* 1..4 hex digits <= FFF: fixed
    Set: only pages to this RIC become APRS-list messages with pop-up / beep (ui.c). 0 = not set: all pages do. */
 #define RIC_ADDR 0x10E4u
 #define RIC_MAX  2097151u
-uint32_t pager_ric(void)
+#define RIC_MASK 0x1FFFFFu
+/* bits 24..27 of the same word: DMR colour code ^ 1 (992), so the older {ric, ~ric} format and erased flash read as
+   colour code 1 (older firmware reads a word with another colour code as "no RIC") */
+static uint32_t ric_word(void)
 {
     uint32_t v[2];
     SET_RD(RIC_ADDR, 8, v);
-    return (v[1] == ~v[0] && v[0] - 1u < RIC_MAX) ? v[0] : 0;
+    return v[1] == ~v[0] ? v[0] : 0;
 }
+static void ric_write(uint32_t v)
+{
+    uint32_t w[2];
+    w[0] = v; w[1] = ~v;
+    SET_WR(RIC_ADDR, 8, w);
+}
+uint32_t pager_ric(void) { uint32_t v = ric_word() & RIC_MASK; return v - 1u < RIC_MAX ? v : 0; }
+uint32_t cc_get(void) { return (ric_word() >> 24 & 15u) ^ 1u; }          /* list editor 132 */
+void cc_set(uint32_t v) { ric_write((ric_word() & RIC_MASK) | ((v & 15u) ^ 1u) << 24); }
 void ric_get(char *buf)
 {
     uint32_t id = pager_ric();
@@ -228,19 +246,42 @@ void ric_get(char *buf)
 }
 void ric_set(const char *buf)
 {
-    uint32_t v = 0, w[2];
+    uint32_t v = 0;
     int n = 0;
     while (n < 7 && buf[n] >= '0' && buf[n] <= '9') v = v * 10u + (uint32_t)(buf[n++] - '0');
-    if (n && v - 1u < RIC_MAX) { w[0] = v; w[1] = ~v; }
-    else { w[0] = 0xFFFFFFFFu; w[1] = 0xFFFFFFFFu; }
-    SET_WR(RIC_ADDR, 8, w);
+    ric_write((ric_word() & 0x0F000000u) | (n && v - 1u < RIC_MAX ? v : 0));
+}
+
+/* ---- menu number of item 207 ----
+ * The stock number is the position in the submenu, with Reset (item 200, third) hard-wired to 999. Item 207 is the
+ * tenth and would read 999 too: it gets 992, the number Reset's position leaves unused. Typing 992 / 999 goes to
+ * item 207 / Reset (before, 999 opened the last item). */
+#define CC_ITEM    207u
+#define MENU_GROUP ((int (*)(void))0xc01301edu)
+#define MENU_STATE ((volatile uint8_t *)0xc235de43u)   /* [0] submenu, [2] item cursor, [4] 0x5f = submenu list */
+#define cur_item() (*((volatile uint16_t *(*)(void))0xc001cc9du)())
+void menu_num(void *w, uint32_t n, char *text)          /* replaces bl c00304ec @ 0xC012EE5E (number drawn) */
+{
+    if (cur_item() == CC_ITEM) text[2] = '2';
+    ((void (*)(void *, uint32_t, char *))0xc00304edu)(w, n, text);
+}
+void menu_digit(uint32_t d)                              /* replaces bl c012ea98 for keys 2 and 9 */
+{
+    if (MENU_GROUP() == 8 && MENU_STATE[0] == 9 && MENU_STATE[4] != 0x5f) d = d == 2 ? 9 : d == 9 ? 2 : d;
+    ((void (*)(uint32_t))0xc012ea99u)(d);
+}
+void menu_voice(uint32_t a, uint32_t group, uint32_t sub, uint32_t n)   /* replaces bl c010febe @ 0xC013B0E2 */
+{
+    if (cur_item() == CC_ITEM) n = 2;
+    ((void (*)(uint32_t, uint32_t, uint32_t, uint32_t))0xc010febfu)(a, group, sub, n);
 }
 
 /* ---- label getter hook (0xC0000238: ldr r3,[pc,#0]; bx r3; .word t0_label|1) ---- */
-static const char t0_ext[7][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "Hotspot / Terminal", "P25 NAC" };
+static const char t0_ext[8][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "Hotspot / Terminal", "P25 NAC",
+                                     "DMR Color Code" };
 void t0_label(char *dst, int idx)
 {
-    const char *s = (idx >= 0x7F00 && idx < 0x7F07) ? t0_ext[idx - 0x7F00]
+    const char *s = (idx >= 0x7F00 && idx < 0x7F08) ? t0_ext[idx - 0x7F00]
                   : (const char *)0xc000026cu + idx * 0x28 + (LANG() == 1 ? 0x14 : 0);
     MEMCPY(dst, s, 0x14);
 }

@@ -165,6 +165,12 @@ void hs_set(uint32_t v)
 #define T1_HS 0x7100
 __attribute__((aligned(4))) const int16_t hs_opts[4] = { T1_HS, T1_HS + 1, T1_HS + 2, T1_HS + 3 };
 
+/* menu item 207 "DMR Color Code" (992): list editor 132, value in menu.c */
+#define T1_CC 0x7200
+__attribute__((aligned(4))) const int16_t cc_opts[16] = {
+    T1_CC, T1_CC + 1, T1_CC + 2, T1_CC + 3, T1_CC + 4, T1_CC + 5, T1_CC + 6, T1_CC + 7,
+    T1_CC + 8, T1_CC + 9, T1_CC + 10, T1_CC + 11, T1_CC + 12, T1_CC + 13, T1_CC + 14, T1_CC + 15 };
+
 #define T1_OURS 0x7000
 __attribute__((aligned(4))) const int16_t trim_opts[TRIM_NOPT] = {
 #define O8(n) T1_OURS + (n), T1_OURS + (n) + 1, T1_OURS + (n) + 2, T1_OURS + (n) + 3, \
@@ -172,7 +178,7 @@ __attribute__((aligned(4))) const int16_t trim_opts[TRIM_NOPT] = {
     O8(0), O8(8), O8(16), O8(24), O8(32), T1_OURS + 40, T1_OURS + 41
 };
 
-/* list-editor descriptors: copy of the 130 stock ones (20 B each) + ours, 130 (trim) and 131 (hotspot):
+/* list-editor descriptors: copy of the 130 stock ones (20 B each) + ours, 130 (trim), 131 (hotspot), 132 (colour code):
    {u8 min, u8 max, u8 default, u8 0x5f, get(), set(v), extra, s16 *options} */
 #ifndef MENU_SRC
 #error "MENU_SRC: firmware image to copy the stock descriptors from"
@@ -187,6 +193,8 @@ __asm__(
     "    .word trim_get, trim_set, 0, trim_opts\n"
     "    .byte 0, 3, 0, 0x5f\n"
     "    .word hs_get, hs_set, 0, hs_opts\n"
+    "    .byte 0, 15, 1, 0x5f\n"
+    "    .word cc_get, cc_set, 0, cc_opts\n"
     "    .text\n");
 
 /* item -> list editor (replaces c003dea0): stock {u16 item, u16 editor} pairs at 0xC003DECC, 0xFFFF end, else 0 */
@@ -195,6 +203,7 @@ uint32_t le_lookup(uint32_t item)
     const volatile uint16_t *p = (const volatile uint16_t *)0xc003deccu;
     if (item == 204) return 130;
     if (item == 205) return 131;
+    if (item == 207) return 132;
     for (; p[0] != 0xFFFFu; p += 2)
         if (p[0] == item) return p[1] & 0xFFu;
     return 0;
@@ -221,6 +230,13 @@ void t1_text(char *dst, int idx)
         static const char *const hs_txt[4] = { "DMR Duplex", "DMR Simplex", "MMDVM Terminal", "MMDVM Hotspot" };
         const char *s = hs_txt[idx - T1_HS];
         for (i = 0; i < 20; i++) { dst[i] = *s; if (*s) s++; }
+        return;
+    }
+    if (idx >= T1_CC && idx <= T1_CC + 15) {
+        int v = idx - T1_CC;
+        for (i = 0; i < 20; i++) dst[i] = 0;
+        if (v > 9) { *dst++ = '1'; v -= 10; }
+        *dst = (char)('0' + v);
         return;
     }
     if (idx < T1_OURS || idx >= T1_OURS + TRIM_NOPT) {

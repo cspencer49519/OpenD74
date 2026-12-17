@@ -98,6 +98,49 @@ static void post_text(int type, const char *s)
     WIDGET_POST(w);
 }
 
+/* ---- the band's memory channel name ---- */
+#define VM_STATE(b)   (*(volatile uint8_t *)(0xC235AB73u + (b) * 0x10u))      /* CAT VM: 0 VFO, 1 memory (H) */
+#define MEM_CH(b)     (*(volatile uint16_t *)(0xC235D30Cu + (b) * 2u))       /* CAT MR channel (H) */
+#define MEM_COUNT     0x471u
+#define MEM_NAME(i)   ((const volatile uint8_t *)(0xC0C10000u + (i) * 16u))  /* settings mirror 0x10000 + ch*16 */
+
+static int name_has(const volatile uint8_t *n, const char *p)
+{
+    for (; *p; p++, n++) { uint8_t c = *n; if (c >= 'a' && c <= 'z') c = (uint8_t)(c - 32); if (c != (uint8_t)*p) return 0; }
+    return 1;
+}
+
+static const volatile uint8_t *band_name(uint32_t band)                 /* 16 chars, 0 = not on a memory channel */
+{
+    uint32_t i = MEM_CH(band);
+    return VM_STATE(band) == 1 && i < MEM_COUNT ? MEM_NAME(i) : 0;
+}
+
+/* a setting written as a word in the memory name, so that it travels in the codeplug (MCP-D74, CHIRP): "CC7" = DMR
+   colour code 7, "TS1" = timeslot 1. Returns the number, -1 = none (or above max) */
+static int name_word(uint32_t band, const char *key, int max)
+{
+    const volatile uint8_t *n = band_name(band);
+    int i, k, v, prev = ' ';
+    if (!n) return -1;
+    for (i = 0; i + 2 < 16 && n[i]; prev = n[i++]) {
+        if ((prev >= '0' && prev <= '9') || (prev >= 'A' && prev <= 'Z') || (prev >= 'a' && prev <= 'z')) continue;
+        if (!name_has(n + i, key)) continue;
+        for (k = i + 2, v = 0; k < 16 && k < i + 5 && n[k] >= '0' && n[k] <= '9'; k++) v = v * 10 + (n[k] - '0');
+        if (k == i + 2 || v > max) continue;
+        if (k < 16 && ((n[k] >= '0' && n[k] <= '9') || (n[k] >= 'A' && n[k] <= 'Z') || (n[k] >= 'a' && n[k] <= 'z'))) continue;
+        return v;
+    }
+    return -1;
+}
+
+uint32_t cc_get(void);                                                  /* menu.c: 992 DMR Color Code */
+static uint32_t dmr_cc(uint32_t band)                                   /* memory name "CCn", else menu 992 */
+{
+    int c = name_word(band, "CC", 15);
+    return c >= 0 ? (uint32_t)c : cc_get() & 15u;
+}
+
 /* ---- UR-field mode selector ---- */
 typedef struct { int kind, flco, slot; uint32_t dst, dst2; } urmode_t;   /* kind 0 D-STAR, 1 DMR, 2 YSF, 3 NXDN (slot = RAN),
                                                                          4 M17 (dst/dst2 = destination text, 5 chars),
@@ -164,6 +207,7 @@ static void parse_ur(uint32_t band, urmode_t *m)
     for (; i < n && u[i] >= '0' && u[i] <= '9'; i++, nd++) v = v * 10u + (uint32_t)(u[i] - '0');
     if (!nd || v == 0 || v > 16777215u) return;
     if (i + 2 == n && u[i] == '/' && (u[i + 1] == '1' || u[i + 1] == '2')) { m->slot = u[i + 1] - '0'; i += 2; }
+    else if (name_word(band, "TS", 2) == 1) m->slot = 1;                 /* memory name "... TS1" */
     if (i != n) return;
     m->kind = 1; m->dst = v;
 }
@@ -193,11 +237,16 @@ static uint32_t p25_nac_rx, p25_nac_band;      /* last received P25 NAC + 1 (0 =
                                                    UI task, only for a band set up to transmit P25 (see ur_update) */
 uint32_t dmr_simplex(void);                                             /* trim.c */
 extern uint8_t mmdvm_term, mmdvm_hot;                                   /* mmdvm.c: terminal / hotspot mode in effect */
-static void publish_txcfg(const urmode_t *m)
+extern uint8_t mmdvm_host_cc;                                           /* mmdvm.c: the host's DMR colour code */
+static uint32_t tx_cc(uint32_t band)                                    /* terminal mode: the MMDVM host's */
+{
+    return mmdvm_term && mmdvm_host_cc < 16u ? mmdvm_host_cc : dmr_cc(band);
+}
+static void publish_txcfg(uint32_t band, const urmode_t *m)
 {
     uint32_t mode = m->kind == 3 ? 3u | (uint32_t)m->flco << 8 | (uint32_t)m->slot << 24        /* NXDN: RAN */
                   : m->kind == 5 ? 5u | p25_tx_nac() << 8 | (uint32_t)m->flco << 20 | 1u << 21  /* P25: NAC, unit call */
-                                 : (uint32_t)m->kind | (uint32_t)m->flco << 8 | (uint32_t)m->slot << 16 | 1u << 24;   /* CC 1 */
+                                 : (uint32_t)m->kind | (uint32_t)m->flco << 8 | (uint32_t)m->slot << 16;
     uint32_t c[3];
     const volatile uint8_t *my = MY_CALL(MY_SEL < 6 ? MY_SEL : 0);
     int i;
@@ -206,9 +255,10 @@ static void publish_txcfg(const urmode_t *m)
         if (ch < 0x21 || ch > 0x7E) ch = ' ';
         ((uint8_t *)c)[i] = ch;
     }
-    uint32_t id = m->kind == 4 ? m->dst2 : m->kind == 3 ? nxdn_my_id() : dmr_my_id();   /* source ID (DMR 0: the DSP's
-                                                    compiled-in default; NXDN 0: the key-up stays D-STAR); M17: text 5 */
+    uint32_t id = m->kind == 4 ? m->dst2 : m->kind == 3 ? nxdn_my_id() : dmr_my_id();   /* source ID; 0 = not set:
+                                                    the key-up stays D-STAR. M17: text 5 */
     if (dmr_simplex()) mode |= 1u << 31;        /* menu 997 DMR Hotspot = Simplex: no walk (unused mode bit) */
+    if (m->kind == 1) mode |= tx_cc(band) << 24 | 1u << 28;                 /* colour code (bit 28: valid, 0 allowed) */
     if (TXCFG[0] == TXCFG_MAGIC && TXCFG[1] == mode && TXCFG[2] == m->dst && TXCFG[3] == id
         && TXCFG[5] == c[0] && TXCFG[6] == c[1] && TXCFG[7] == c[2]) return;
     TXCFG[1] = mode; TXCFG[2] = m->dst; TXCFG[3] = id;
@@ -225,17 +275,6 @@ static void publish_txcfg(const urmode_t *m)
 #define RXCFG         ((volatile uint32_t *)0x80001FC0u)
 #define RXCFG_MAGIC   0x444D5852u       /* "RXMD" */
 enum { RXM_DMR = 1, RXM_YSF, RXM_NXDN, RXM_M17, RXM_DSTAR, RXM_FM, RXM_P25 };
-#define VM_STATE(b)   (*(volatile uint8_t *)(0xC235AB73u + (b) * 0x10u))      /* CAT VM: 0 VFO, 1 memory (H) */
-#define MEM_CH(b)     (*(volatile uint16_t *)(0xC235D30Cu + (b) * 2u))       /* CAT MR channel (H) */
-#define MEM_COUNT     0x471u
-#define MEM_NAME(i)   ((const volatile uint8_t *)(0xC0C10000u + (i) * 16u))  /* settings mirror 0x10000 + ch*16 */
-
-static int name_has(const volatile uint8_t *n, const char *p)
-{
-    for (; *p; p++, n++) { uint8_t c = *n; if (c >= 'a' && c <= 'z') c = (uint8_t)(c - 32); if (c != (uint8_t)*p) return 0; }
-    return 1;
-}
-
 static uint32_t rx_mode(uint32_t band)
 {
     uint8_t cls = BAND_CLASS(band);
@@ -244,10 +283,9 @@ static uint32_t rx_mode(uint32_t band)
         parse_ur(band, &m);
         return m.kind >= 1 && m.kind <= 4 ? (uint32_t)m.kind : m.kind == 5 ? RXM_P25 : RXM_DSTAR;
     }
-    if (VM_STATE(band) == 1) {
-        uint32_t i = MEM_CH(band);
-        if (i < MEM_COUNT) {
-            const volatile uint8_t *n = MEM_NAME(i);
+    {
+        const volatile uint8_t *n = band_name(band);
+        if (n) {
             if (name_has(n, "DMR")) return RXM_DMR;
             if (name_has(n, "YSF")) return RXM_YSF;
             if (name_has(n, "NXDN")) return RXM_NXDN;
@@ -261,8 +299,9 @@ static uint32_t rx_mode(uint32_t band)
 static void publish_rxcfg(void)
 {
     uint32_t a = rx_mode(0), b = rx_mode(1);
-    if (RXCFG[0] == RXCFG_MAGIC && RXCFG[1] == a && RXCFG[2] == b) return;
-    RXCFG[1] = a; RXCFG[2] = b;
+    uint32_t cc = 0xCC010000u | dmr_cc(1) << 8 | dmr_cc(0);         /* DMR colour code to receive, per band */
+    if (RXCFG[0] == RXCFG_MAGIC && RXCFG[1] == a && RXCFG[2] == b && RXCFG[3] == cc) return;
+    RXCFG[1] = a; RXCFG[2] = b; RXCFG[3] = cc;
     RXCFG[0] = RXCFG_MAGIC;
 }
 
@@ -284,13 +323,23 @@ static void post_ur(int sel, const urmode_t *m)
         /* talkgroup with a name (TGS.DB): "TG91 Worldwide", "TG91/1 Worldwide" when TS1 */
         p = put_s(p, "TG"); p = put_dec(p, m->dst);
         if (m->slot == 1) p = put_s(p, "/1");
+        if (tx_cc((uint32_t)sel) != 1u) { p = put_s(p, " CC"); p = put_dec(p, tx_cc((uint32_t)sel)); }
         *p++ = ' ';
         while (*nm && p < t + sizeof t - 1) *p++ = *nm++;
         *p = 0;
     } else if (m->kind == 1) {
         p = put_s(p, "DMR ");
         p = put_s(p, m->flco ? "PC" : "TG"); p = put_dec(p, m->dst);
-        p = put_s(p, " TS"); *p++ = (char)('0' + m->slot);
+        {   /* "DMR TG91 TS2", "TG91 TS2 CC7" (a colour code other than 1 is shown), "TG3112345/2 C7" */
+            uint32_t cc = tx_cc((uint32_t)sel);
+            char *q = p;
+            p = put_s(p, " TS"); *p++ = (char)('0' + m->slot);
+            if (cc != 1u) { p = put_s(p, " CC"); p = put_dec(p, cc); }
+            if (p - t > UR_W + 4) {
+                p = q; *p++ = '/'; *p++ = (char)('0' + m->slot);
+                if (cc != 1u) { p = put_s(p, " C"); p = put_dec(p, cc); }
+            }
+        }
         *p = 0;
         if (p - t > UR_W) { for (i = 0; t[i + 4]; i++) t[i] = t[i + 4]; t[i] = 0; }   /* drop "DMR " */
     } else if (m->kind == 3) {
@@ -357,7 +406,7 @@ static void ur_update(uint16_t bits)
         if ((cls == 2 || cls == 3) && pm.kind == 5) p25_nac_heard(p25_nac_rx - 1u);
         p25_nac_rx = 0;
     }
-    publish_txcfg(&m);
+    publish_txcfg((uint32_t)sel, &m);
     publish_rxcfg();
     trim_poll();
     if (bits & 0x7F) post_ur(sel, &m);

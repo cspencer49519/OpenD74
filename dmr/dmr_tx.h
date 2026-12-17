@@ -61,6 +61,8 @@ typedef struct {
     int      sub;            /* sample phase within the symbol, 0..9 */
     /* stats */
     uint32_t n_bursts, n_vframes, n_units;
+    uint8_t  ctl;            /* MMDVM control byte of `burst` (0x41 LC header, 0x42 terminator, 0x43 CSBK, 0x20 voice
+                                sync, 0x01..0x05 voice B..F): MMDVM terminal mode sends the bursts to the host */
 } dmr_tx_t;
 
 void dmr_tx_start(dmr_tx_t *t);

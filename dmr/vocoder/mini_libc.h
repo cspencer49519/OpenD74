@@ -38,8 +38,8 @@ void  m_srand(unsigned s);
 #define sqrtf(x)   m_sqrtf(x)
 #define powf(x, y) m_powf(x, y)
 #define fabsf(x)   m_fabsf(x)
-#define exp(x)     ((double)m_expf((float)(x)))
-#define log(x)     ((double)m_logf((float)(x)))
+#define exp(x)     (m_expf((float)(x)))          /* float, not double: see BigGamma in ambe3600x2450.c */
+#define log(x)     (m_logf((float)(x)))
 #define rand()     m_rand()
 #define RAND_MAX   0x7FFF
 #define printf(...)        ((void)0)

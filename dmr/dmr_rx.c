@@ -19,8 +19,10 @@
 #ifdef __TMS320C6X__
 #define RX_COLD __attribute__((section(".ddrtext"), noinline))
 #define RX_COLDDATA __attribute__((section(".ddrbss")))
+#define RX_SMALL __attribute__((section(".ddrtext"), noinline, optimize("Os")))   /* integer code, once per burst or less */
 #else
 #define RX_COLD
+#define RX_SMALL
 #define RX_COLDDATA
 #endif
 
@@ -115,6 +117,74 @@ RX_COLD static void emit_frames(dmr_rx_t *rx, const unsigned char dib[108], int 
     }
 }
 
+/* ---- colour code ----
+ * Slot type: Golay(20,8) over CC | data type, up to 3 bit errors corrected; EMB: QR(16,7) over CC | PI | LCSS, up to 2.
+ * Rows as in dmr_tx.c (parity for data bit k, LSB first). Nearest codeword by search. */
+static const uint16_t g2087_rows[8] = { 0xB08E, 0xE093, 0x70A9, 0x60DC, 0x7036, 0xD06C, 0x90D9, 0xA03D };
+static const uint16_t qr1676_rows[7] = { 0x0273, 0x04E5, 0x09C9, 0x11E2, 0x21B7, 0x411E, 0x804F };
+#define CC_HOLD 48000u                        /* 1 s without a good slot type / EMB: unknown again */
+
+static uint16_t g2087_cw[256] RX_COLDDATA, qr1676_cw[128] RX_COLDDATA;   /* parity (12 / 9 bits) by data bits */
+
+RX_SMALL static void cc_tables(void)
+{
+    int v, k;
+    for (v = 0; v < 256; v++) {
+        uint32_t c = 0;
+        for (k = 0; k < 8; k++) if (v >> k & 1) c ^= g2087_rows[k];
+        g2087_cw[v] = (uint16_t)((c & 0xFF) << 4 | (c >> 12));
+    }
+    for (v = 0; v < 128; v++) {
+        uint32_t c = 0;
+        for (k = 0; k < 7; k++) if (v >> k & 1) c ^= qr1676_rows[k];
+        qr1676_cw[v] = (uint16_t)(c & 0x1FF);
+    }
+}
+
+/* data bits of the codeword within max errors, -1 if none (unique: the codes' distances are 8 and 6). The codes are
+   systematic, so a clean word is found at once */
+RX_COLD static int fec_near(uint32_t w, const uint16_t *cw, int n, int sys, int max)
+{
+    int v;
+    if (cw[w >> sys] == (w & ((1u << sys) - 1u))) return (int)(w >> sys);
+    for (v = 0; v < n; v++) {
+        uint32_t x = ((uint32_t)v << sys | cw[v]) ^ w;
+        x = x - (x >> 1 & 0x55555555u);
+        x = (x & 0x33333333u) + (x >> 2 & 0x33333333u);
+        x = (x + (x >> 4)) & 0x0F0F0F0Fu;
+        if ((int)(x * 0x01010101u >> 24) <= max) return v;
+    }
+    return -1;
+}
+
+RX_SMALL static void cc_seen(dmr_rx_t *rx, int cc)
+{
+    if (rx->cc_rx >= 0 && rx->t - rx->cc_t > CC_HOLD) rx->cc_rx = -1;
+    if (cc < 0) return;
+    if (rx->cc_rx < 0 || cc == rx->cc_rx || cc == rx->cc_alt) { rx->cc_rx = cc; rx->cc_alt = -1; rx->cc_t = rx->t; }
+    else rx->cc_alt = cc;                     /* one odd reading can be noise: wait for a second */
+}
+
+/* may this burst's content go out? Unknown counts as no: a late entry loses burst A (60 ms) at most */
+RX_SMALL static int cc_pass(dmr_rx_t *rx)
+{
+    if (rx->cc_want < 0 || rx->cc_rx == rx->cc_want) return 1;
+    rx->n_cc_drop++;
+    return 0;
+}
+
+/* voice burst B..F: EMB = the first and last 4 symbols of the 24-symbol field that holds the sync in burst A */
+RX_COLD static void emb_cc(dmr_rx_t *rx, uint32_t ts, float g, float c)
+{
+    float ig = 1.0f / g;
+    uint32_t w = 0;
+    int k, v;
+    for (k = 0; k < 8; k++)
+        w = w << 2 | (uint32_t)sym2dibit(slice((YAT(rx, ts - (uint32_t)(k < 4 ? 23 - k : 7 - k) * DMR_SPS) - c) * ig));
+    v = fec_near(w, qr1676_cw, 128, 9, 2);
+    cc_seen(rx, v < 0 ? -1 : v >> 3);
+}
+
 /* scratch kept static: the DSP task stack is small and of unknown size */
 static float s_yv[108], s_sv[108], s_ys[24], s_ss[24];
 static unsigned char s_dib[108];
@@ -166,6 +236,8 @@ static void decode_burst(dmr_rx_t *rx, dmr_pend_t *p)
     if (rx->event_cb)
         rx->event_cb(rx->ctx, DMR_EV_VOICE_BURST, p->ts + best_d, (float)p->burst, g,
                      slice_err(rx, p->ts + best_d, g, c) / 108.0f);
+    if (p->burst == 0) cc_seen(rx, -1); else emb_cc(rx, p->ts + (uint32_t)best_d, g, c);
+    if (!cc_pass(rx)) return;
     emit_frames(rx, dib, p->burst);
 }
 
@@ -178,7 +250,7 @@ static void decode_burst(dmr_rx_t *rx, dmr_pend_t *p)
 static unsigned char gf_exp[512] RX_COLDDATA, gf_log[256] RX_COLDDATA, bptc_idx[196] RX_COLDDATA;
 static int lc_tables_ok;
 
-RX_COLD static void lc_tables(void)
+RX_SMALL static void lc_tables(void)
 {
     int i, x = 1;
     for (i = 0; i < 255; i++) { gf_exp[i] = (unsigned char)x; gf_log[x] = (unsigned char)i; x <<= 1; if (x & 0x100) x ^= 0x11D; }
@@ -237,8 +309,16 @@ RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
         int dib = sym2dibit(slice((YAT(rx, payload_time(p->ts + best_d, j)) - c) * ig));
         s_bits[2 * j] = (unsigned char)((dib >> 1) & 1); s_bits[2 * j + 1] = (unsigned char)(dib & 1);
     }
-    dt = (s_bits[102] << 3) | (s_bits[103] << 2) | (s_bits[104] << 1) | s_bits[105];
+    {
+        uint32_t w = 0;
+        int v;
+        for (j = 98; j < 118; j++) w = w << 1 | s_bits[j];
+        v = fec_near(w, g2087_cw, 256, 12, 3);
+        dt = v < 0 ? (int)(w >> 12 & 15) : v & 15;
+        cc_seen(rx, v < 0 ? -1 : v >> 4);
+    }
     if (dt != 1 && dt != 2) return;
+    if (!cc_pass(rx)) return;
     for (j = 0; j < 108; j++) {
         int dib;
         if (j >= 49 && j < 59) continue;
@@ -249,7 +329,25 @@ RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
     decode_lc(rx, s_bits, dt);
 }
 
-RX_COLD static void add_pend(dmr_rx_t *rx, uint32_t ts, int burst, int search, uint32_t sf)
+/* MMDVM terminal mode: a host's burst, already as bits (packed, MSB first). Payload dibit j is burst symbol j
+   (j < 54) or j + 24 (after the 24-symbol sync / EMB field), as decode_burst lays them out. */
+RX_COLD void dmr_rx_bits(dmr_rx_t *rx, const uint8_t b[33], int voice, int burst)
+{
+    int j, dt;
+    for (j = 0; j < 108; j++) {
+        int k = j < 54 ? j : j + 24;
+        s_dib[j] = (unsigned char)((b[k >> 2] >> (6 - 2 * (k & 3))) & 3);
+    }
+    if (voice) { rx->n_voice_bursts++; emit_frames(rx, s_dib, burst); return; }
+    for (j = 0; j < 108; j++) { s_bits[2 * j] = (unsigned char)(s_dib[j] >> 1); s_bits[2 * j + 1] = (unsigned char)(s_dib[j] & 1); }
+    dt = s_bits[102] << 3 | s_bits[103] << 2 | s_bits[104] << 1 | s_bits[105];
+    if (dt != 1 && dt != 2) return;                    /* idle, CSBK, data: nothing to show */
+    rx->n_sync_data++;
+    if (!lc_tables_ok) lc_tables();
+    decode_lc(rx, s_bits, dt);
+}
+
+RX_SMALL static void add_pend(dmr_rx_t *rx, uint32_t ts, int burst, int search, uint32_t sf)
 {
     int i;
     for (i = 0; i < DMR_MAXPEND; i++) {
@@ -357,6 +455,7 @@ RX_COLD void dmr_rx_restart(dmr_rx_t *rx)
     for (i = 0; i < DMR_SPS * 48; i++) ((float *)rx->ph)[i] = 0;
     for (i = 0; i < DMR_SPS * (1 + DMR_MAXAUX); i++) { ((double *)rx->ph_s)[i] = 0; ((double *)rx->ph_q)[i] = 0; }
     rx->trk = 0; rx->pos_n = rx->neg_n = 0; rx->inv_score = 0;
+    rx->cc_rx = rx->cc_alt = -1;
     for (i = 0; i < DMR_MAXAUX; i++) rx->aux_trk[i] = 0;
 }
 
@@ -391,8 +490,10 @@ RX_COLD void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void 
     for (i = 0; i < sizeof(*rx); i++) z[i] = 0;
     rx->voice_cb = vcb; rx->event_cb = ecb; rx->ctx = ctx;
     rx->allow_decode = 1;
+    rx->cc_want = rx->cc_rx = rx->cc_alt = -1;
     rx->pol = 1.0f;
     init_pay_off();
+    cc_tables();
     for (i = 0; i < 24; i++) {
         unsigned d = (unsigned)((BS_VOICE_SYNC >> (46 - 2 * i)) & 3u);
         sync_sym[i] = (signed char)(d == 1 ? 3 : d == 0 ? 1 : d == 2 ? -1 : -3);

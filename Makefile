@@ -2,6 +2,7 @@
 #
 #   make            -> build/opend74_dsp.bin (DATA_00E0, DSP) + build/opend74_fw.bin (FIRMWARE, ARM)
 #   make dsp | arm  -> one of them
+#   make editor    -> codeplug editor at http://127.0.0.1:7474 (editor/)
 #   make flash-dsp PORT=/dev/cu.usbmodemXXXX   (radio in programming mode: PTT + 1 at power-on)
 #   make flash-arm PORT=/dev/cu.usbmodemXXXX
 #
@@ -38,8 +39,11 @@ flash-arm:
 	@test -n "$(PORT)" || { echo "give PORT=/dev/cu.usbmodemXXXX"; exit 1; }
 	$(PY) tools/thd74flash.py flashstock --port $(PORT) --firmware $(FW_IMAGE) --execute
 
+editor:
+	$(PY) editor/editor.py
+
 clean:
 	$(MAKE) -C dmr/dsp clean
 	$(MAKE) -C dmr/arm clean
 
-.PHONY: all dsp arm flash-dsp flash-arm clean
+.PHONY: all dsp arm flash-dsp flash-arm editor clean

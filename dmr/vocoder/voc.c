@@ -32,7 +32,9 @@ extern const float Ws[321];
    frame so the next burst arrives with margin (decode-stage latency, clock drift) */
 #define START_HOLD_PARAMS 80    /* blocks of 0.5 ms */
 static int start_hold;
-#define OUT_GAIN 7.0f
+/* mbelib model -> int16: the level of the radio's own D-STAR decoder for the same speech (terminal mode, recorded key-up
+   played both ways 2026-12-17), about 11 dB of headroom. mbelib's own 7.0 clips on loud voices. */
+#define OUT_GAIN 2.0f
 #define SETUP_CHUNK 4           /* harmonics per setup stage */
 
 #ifdef HOST
@@ -73,6 +75,8 @@ static float p_cw0, p_pw0, np_s, np_s2, nc_s, nc_s2;
 voc_stats_t voc_stats;
 uint32_t (*voc_tsc)(void);
 int voc_test_deterministic;
+
+int voc_is_imbe(void) { return p_imbe; }
 
 static int q_count(void) { return (q_tail - q_head + QLEN) % QLEN; }
 
@@ -252,8 +256,11 @@ static void stage_setup(void)
     }
     p_l = end + 1;
     if (p_l > p_maxl) {
-        gp->noise_mean = 0.5f * UVQ * np_s; gp->noise_std = m_sqrtf((UVQ / 12.0f) * np_s2);
-        gc->noise_mean = 0.5f * UVQ * nc_s; gc->noise_std = m_sqrtf((UVQ / 12.0f) * nc_s2);
+        gp->noise_mean = voc_test_deterministic ? 0.5f * UVQ * np_s : 0.0f;   /* mbelib's uniform noise has a DC
+                                                       offset: only kept for the comparison with mbelib */
+        gp->noise_std = m_sqrtf((UVQ / 12.0f) * np_s2);
+        gc->noise_mean = voc_test_deterministic ? 0.5f * UVQ * nc_s : 0.0f;
+        gc->noise_std = m_sqrtf((UVQ / 12.0f) * nc_s2);
         mbe_moveMbeParms(&cur, &prev_enh);
         voc_stats.frames_prepared++;
         pstate = P_READY;

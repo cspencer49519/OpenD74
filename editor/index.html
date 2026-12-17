@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenD74 codeplug</title>
+<style>
+:root { color-scheme: light dark;
+  --bg: light-dark(#f4f5f2, #14171a); --panel: light-dark(#ffffff, #1c2024); --line: light-dark(#d9dcd5, #30363c);
+  --text: light-dark(#1b1f22, #e8eae6); --dim: light-dark(#5c656b, #9aa4aa); --accent: light-dark(#0b6b4f, #5fd0a5);
+  --on-accent: light-dark(#ffffff, #0c1613); --warn: light-dark(#8a4b00, #f0b35c); --warn-bg: light-dark(#fff2dc, #35290f);
+  --hover: light-dark(#eef1ec, #242a2f); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+h1 { font-size: 18px; margin: 0; }
+.tag { font-size: 12px; color: var(--dim); border: 1px solid var(--line); border-radius: 4px; padding: 1px 7px; }
+#source { color: var(--dim); margin-right: auto; }
+button, select, input[type=search] { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; min-height: 36px; }
+button { cursor: pointer; } button:hover:not(:disabled) { background: var(--hover); } button:disabled { opacity: .5; cursor: default; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.main:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { padding: 16px 20px 40px; }
+#msg { margin: 0 0 14px; padding: 10px 14px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
+progress { width: 220px; accent-color: var(--accent); }
+[role=tablist] { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+[role=tab] { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 8px 14px; }
+[role=tab][aria-selected=true] { border-color: var(--accent); font-weight: 600; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.bar input[type=search] { width: min(300px, 100%); } #count { color: var(--dim); margin-left: auto; }
+.wrap { overflow: auto; max-height: calc(100vh - 235px); min-height: 240px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+thead th { position: sticky; top: 0; background: var(--panel); font-size: 13px; color: var(--dim); z-index: 1; box-shadow: 0 1px 0 var(--line); }
+tbody tr:hover { background: var(--hover); }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.mode { font-weight: 600; } .own .mode { color: var(--accent); }
+.dim { color: var(--dim); } td.note { white-space: normal; min-width: 260px; color: var(--warn); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 0; max-width: 760px; margin: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+dt, dd { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--line); } dt { color: var(--dim); } dd { font-variant-numeric: tabular-nums; }
+dl > :nth-last-child(-n+2) { border-bottom: 0; }
+.start { max-width: 560px; margin: 10vh auto; } .start h2 { margin: 0 0 8px; font-size: 22px; }
+dialog { color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px; width: min(620px, 94vw); }
+dialog::backdrop { background: rgb(0 0 0 / .5); } dialog h2 { margin: 0 0 12px; font-size: 19px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px 16px; }
+.grid label { display: grid; gap: 4px; font-size: 13px; color: var(--dim); } .grid input:not([type=checkbox]), .grid select { color: var(--text); font: inherit; font-size: 15px; width: 100%; min-height: 36px; padding: 6px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.grid input[readonly] { color: var(--dim); }
+.grid label.check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 15px; align-self: end; min-height: 36px; }
+footer { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; } footer span { flex: 1; }
+.err { margin: 0 0 12px; padding: 8px 12px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
+#wlist { max-height: 40vh; overflow: auto; padding-left: 20px; }
+#msg.good { background: var(--hover); color: var(--accent); }
+td button.ch { border: 0; background: none; padding: 2px 4px; min-height: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; font-variant-numeric: tabular-nums; }
+tbody tr[data-n] { cursor: pointer; } tr.edited td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>OpenD74 codeplug</h1><span id="source"></span>
+  <progress id="prog" max="1" value="0" hidden aria-label="Reading the radio"></progress>
+  <select id="port" aria-label="Radio port" hidden></select>
+  <button id="read" class="main">Read radio</button>
+  <button id="write" disabled>Write to radio</button>
+  <button id="open">Open file</button><input id="file" type="file" hidden>
+  <button id="save" disabled>Save codeplug</button>
+  <button id="csv" disabled>Export CSV</button>
+</header>
+<main>
+  <p id="msg" role="alert" hidden></p>
+  <p id="again" hidden><button id="keep" class="main">Read again and keep my changes</button></p>
+  <section class="start" id="start">
+    <h2>Read your radio to begin</h2>
+    <p>Connect the TH-D74 with USB and turn it on normally, then choose <b>Read radio</b>. It takes about ten seconds. You can also open a codeplug you saved here before.</p>
+    <p class="dim">Nothing on the radio changes until you choose Write to radio.</p>
+  </section>
+  <div id="data" hidden>
+    <div role="tablist"><button role="tab" id="t-ch" aria-controls="p-ch" aria-selected="true">Channels</button><button role="tab" id="t-set" aria-controls="p-set" aria-selected="false" tabindex="-1">OpenD74 settings</button></div>
+    <section id="p-ch" role="tabpanel" aria-labelledby="t-ch">
+      <div class="bar">
+        <input type="search" id="q" placeholder="Search name, frequency, UR" aria-label="Search channels">
+        <select id="fmode" aria-label="Mode"></select><select id="fgroup" aria-label="Group"></select>
+        <label id="lwarn"><input type="checkbox" id="fwarn"> With notes only</label>
+        <button id="add">Add channel</button>
+        <span id="count" aria-live="polite"></span>
+      </div>
+      <div class="wrap" tabindex="0" role="region" aria-label="Channel table"><table>
+        <thead><tr><th class="num">Ch</th><th>Name</th><th class="num">Receive MHz</th><th class="num">Transmit MHz</th><th>Mode</th><th>Calls</th><th>Timeslot</th><th>Color code</th><th>Tone</th><th>Group</th><th>Scan</th><th>Notes</th></tr></thead>
+        <tbody id="rows"></tbody></table></div>
+    </section>
+    <section id="p-set" role="tabpanel" aria-labelledby="t-set" hidden>
+      <div class="bar"><label><input type="checkbox" id="show"> Show my callsign and IDs</label></div>
+      <dl id="set"></dl>
+    </section>
+  </div>
+</main>
+<dialog id="dlg" aria-labelledby="dt"><form id="f" novalidate>
+  <h2 id="dt"></h2><p class="err" id="ferr" role="alert" hidden></p>
+  <div class="grid">
+    <label>Channel<input name="n" inputmode="numeric" maxlength="3" required></label>
+    <label>Name<input name="name" maxlength="16" autocomplete="off"></label>
+    <label>Receive MHz<input name="freq" inputmode="decimal" autocomplete="off" placeholder="438.725"></label>
+    <label>Transmit shift<select name="shift"><option value="">None (same frequency)</option><option value="-">Down (−)</option><option value="+">Up (+)</option></select></label>
+    <label data-if="shift">Offset MHz<input name="offset" inputmode="decimal" autocomplete="off" placeholder="5"></label>
+    <label>Mode<select name="mode"><option>FM</option><option>NFM</option><option>AM</option><option>LSB</option><option>USB</option><option>CW</option><option>D-STAR</option><option>DMR</option><option>YSF</option><option>NXDN</option><option>M17</option><option>P25</option></select></label>
+    <label data-m="DMR NXDN P25">Call type<select name="private"><option value="">Group</option><option value="1">Private</option></select></label>
+    <label data-m="DMR NXDN P25 M17"><span id="tl">Talkgroup</span><input name="target" autocomplete="off"></label>
+    <label data-m="DMR">Timeslot<select name="slot"><option>2</option><option>1</option></select></label>
+    <label data-m="DMR">Color code<select name="cc"></select></label>
+    <label data-m="NXDN">RAN<input name="ran" inputmode="numeric" maxlength="2"></label>
+    <label data-m="YSF">DG-ID (0 = all)<input name="dgid" inputmode="numeric" maxlength="2"></label>
+    <label data-m="D-STAR">UR call<input name="ur" maxlength="8" autocomplete="off"></label>
+    <label data-m="D-STAR">Call goes<select name="path"><option value="repeater">Through a repeater or hotspot</option><option value="direct">Direct, radio to radio</option></select></label>
+    <label data-m="D-STAR" data-rpt>RPT1 (its callsign and module)<input name="rpt1" maxlength="8" autocomplete="off"></label>
+    <label data-m="D-STAR" data-rpt>RPT2 (gateway, usually G)<input name="rpt2" maxlength="8" autocomplete="off"></label>
+    <label data-m="FM NFM">Tone<select name="tone"></select></label>
+    <label>Group<select name="group"></select></label>
+    <label class="check"><input type="checkbox" name="skip"> Skip when scanning</label>
+  </div>
+  <p class="dim" data-m="DMR">The radio keeps the color code in the name, as <b>CC7</b>. The editor adds it for you.</p>
+  <footer><button type="button" id="del">Delete channel</button><button type="button" id="undo">Undo changes</button><span></span><button type="button" id="cancel">Cancel</button><button class="main" type="submit">Save</button></footer>
+</form></dialog>
+<dialog id="wdlg" aria-labelledby="wt"><h2 id="wt">Write to the radio?</h2>
+  <p>These channels will change. Everything else on the radio stays as it is.</p><ul id="wlist"></ul>
+  <p class="dim">The editor saves a backup first and checks every channel after writing. The radio restarts when it is done. Keep the cable connected.</p>
+  <footer><button id="wall">Undo all changes</button><span></span><button id="wno" autofocus>Cancel</button><button id="wyes" class="main">Write to radio</button></footer></dialog>
+<script>
+const $ = id => document.getElementById(id);
+let S = null;
+const OWN = ['DMR', 'YSF', 'NXDN', 'M17', 'P25'];
+const el = (t, txt, cls) => { const e = document.createElement(t); if (txt != null) e.textContent = txt; if (cls) e.className = cls; return e; };
+const mhz = f => { const s = (f / 1e6).toFixed(6); return s.replace(/(\.\d{3}\d*?)0+$/, '$1'); };
+const say = (t, good) => { $('again').hidden = true; $('msg').textContent = t || ''; $('msg').hidden = !t; $('msg').className = good ? 'good' : ''; };
+async function api(path, opt) {
+  let r; try { r = await fetch(path, opt); } catch { throw Error('The editor is not running any more. Start it again and reload this page.'); }
+  const j = await r.json(); if (!r.ok) throw Error(j.error); return j;
+}
+const post = (p, body) => api(p, { method: 'POST', headers: { 'X-OpenD74': '1' }, body });
+function calls(c) {
+  if (c.rxonly) return 'Receive only';
+  if (c.mode === 'DMR' || c.mode === 'P25') return (c.private ? (c.mode === 'P25' ? 'Unit ' : 'Private ') : 'TG ') + c.target;
+  if (c.mode === 'NXDN') return (c.private ? 'Unit ' : 'TG ') + c.target + ', RAN ' + c.ran;
+  if (c.mode === 'YSF') return c.dgid ? 'DG-ID ' + c.dgid : 'All';
+  if (c.mode === 'M17') return c.target;
+  return c.ur;
+}
+function rows() {
+  const q = $('q').value.trim().toLowerCase(), m = $('fmode').value, g = $('fgroup').value, w = $('fwarn').checked;
+  const list = S.channels.filter(c => (!m || c.mode === m) && (!g || String(c.group) === g) && (!w || c.warn.length) &&
+    (!q || [c.name, mhz(c.freq), c.ur, calls(c), String(c.n).padStart(3, '0')].some(v => v.toLowerCase().includes(q))));
+  $('rows').replaceChildren(...list.map(c => {
+    const tr = el('tr', null, (OWN.includes(c.mode) ? 'own' : '') + (S.changes.some(x => x.n === c.n) ? ' edited' : '')); tr.dataset.n = c.n;
+    const chb = el('button', String(c.n).padStart(3, '0'), 'ch'); chb.setAttribute('aria-label', `Edit channel ${c.n}, ${c.name}`); const cht = el('td', null, 'num'); cht.append(chb);
+    const cc = el('td', c.cc ?? ''); if (c.cc_from === 'menu 992') cc.append(el('span', ' (menu)', 'dim'));
+    tr.append(cht, el('td', c.name), el('td', mhz(c.freq), 'num'),
+      el('td', c.rxonly ? '' : c.tx === c.freq ? 'same' : mhz(c.tx), 'num' + (c.tx === c.freq ? ' dim' : '')),
+      el('td', c.mode, 'mode'), el('td', calls(c)), el('td', c.slot ?? ''), cc, el('td', c.tone),
+      el('td', c.group == null ? '' : S.groups[c.group], 'dim'), el('td', c.skip ? 'Skip' : '', 'dim'), el('td', c.warn.join(' '), c.warn.length ? 'note' : ''));
+    return tr; }));
+  if (!list.length) { const td = el('td', 'No channels match. Clear the search or filters to see them all.', 'dim'); td.colSpan = 12; const tr = el('tr'); tr.append(td); $('rows').append(tr); }
+  $('count').textContent = list.length === S.channels.length ? `${list.length} channels` : `${list.length} of ${S.channels.length} channels`;
+}
+function options(sel, first, items) { const v = sel.value; sel.replaceChildren(new Option(first, ''), ...items.map(([t, x]) => new Option(t, x))); sel.value = items.some(i => i[1] === v) ? v : ''; }
+function settings() {
+  const s = S.settings, hide = !$('show').checked, not = 'Not set';
+  $('set').replaceChildren(...[['My callsign', s.my_call || not, 1], ['DMR ID (993)', s.dmr_id || not, 1], ['DMR color code (992)', s.dmr_cc],
+    ['NXDN ID (994)', s.nxdn_id || not, 1], ['P25 NAC (998)', s.p25_nac], ['Pager RIC (995)', s.pager_ric || 'Not set: shows every page'],
+    ['Digital TX trim (996)', s.tx_trim], ['Hotspot / Terminal (997)', s.hotspot]].flatMap(([k, v, p]) => {
+      const set = p && v !== not, dd = el('dd'), sp = el('span', set && hide ? 'Hidden' : v, set && hide ? 'dim' : ''); dd.append(sp); return [el('dt', k), dd]; }));
+}
+async function refresh() {
+  S = await api('/api/state');
+  $('start').hidden = S.loaded; $('data').hidden = !S.loaded; $('save').disabled = $('csv').disabled = !S.loaded;
+  $('port').hidden = S.ports.length < 2; $('port').replaceChildren(...S.ports.map(p => new Option(p.replace('/dev/', ''), p)));
+  const nc = S.loaded ? S.changes.length : 0; $('write').disabled = !nc || !S.from_radio; $('write').textContent = nc ? `Write to radio (${nc})` : 'Write to radio';
+  $('write').title = nc && !S.from_radio ? 'Only a codeplug read from the radio can be written.' : '';
+  $('source').textContent = S.loaded ? S.source : '';
+  if (S.loaded) {
+    options($('fmode'), 'All modes', [...new Set(S.channels.map(c => c.mode))].sort().map(m => [m, m]));
+    options($('fgroup'), 'All groups', S.groups.map((g, i) => [g, String(i)]).filter(([, i]) => S.channels.some(c => String(c.group) === i)));
+    $('lwarn').hidden = !S.channels.some(c => c.warn.length); if ($('lwarn').hidden) $('fwarn').checked = false;
+    rows(); settings();
+  }
+  if (S.job.state !== 'idle') watch();
+}
+let watching = false;
+async function watch() {
+  if (watching) return; watching = true; const w = ['read', 'open', 'write', 'add']; w.forEach(i => $(i).disabled = true); $('prog').hidden = false;
+  try {
+    let j; while ((j = await api('/api/job')).state !== 'idle') { $('prog').value = j.done; await new Promise(r => setTimeout(r, 250)); }
+    watching = false; say(j.error || j.note, !j.error); $('again').hidden = !j.stale; await refresh();
+  } catch (e) { say(e.message); }
+  watching = false; $('read').disabled = $('open').disabled = $('add').disabled = false; $('prog').hidden = true; $('prog').value = 0;
+}
+const read = async keep => { say(); try { await post('/api/read', JSON.stringify({ port: $('port').value || null, keep })); watch(); } catch (e) { say(e.message); } };
+$('read').onclick = () => read(true);
+$('keep').onclick = () => read(true);
+$('open').onclick = () => $('file').click();
+$('file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; say(); try { if (f.size > 1.3e6) throw Error('That file is too large to be a codeplug.'); await post('/api/open', await f.arrayBuffer()); await refresh(); $('source').textContent = f.name; } catch (x) { say(x.message); } };
+$('save').onclick = () => location.href = '/api/file'; $('csv').onclick = () => location.href = '/api/csv';
+const F = $('f'), json = (p, o) => post(p, JSON.stringify(o));
+let cur = null;
+function fields() {
+  const m = F.mode.value, pr = F.private.value;
+  F.querySelectorAll('[data-m]').forEach(x => x.hidden = !x.dataset.m.split(' ').includes(m));
+  F.querySelectorAll('[data-rpt]').forEach(x => x.hidden = m !== 'D-STAR' || F.path.value !== 'repeater');
+  F.querySelector('[data-if=shift]').hidden = !['+', '-'].includes(F.shift.value);
+  $('tl').textContent = m === 'M17' ? 'Destination' : pr ? (m === 'DMR' ? 'DMR ID' : 'Unit ID') : 'Talkgroup';
+}
+function openChannel(c) {
+  cur = c; F.reset(); $('ferr').hidden = true;
+  const used = new Set(S.channels.map(x => x.n)); let free = 0; while (used.has(free)) free++;
+  if (!c && free > 999) return say('All 1000 channels are in use. Delete one first.');
+  $('dt').textContent = c ? `Channel ${String(c.n).padStart(3, '0')}` : 'Add channel';
+  F.n.value = c ? c.n : free; F.n.readOnly = !!c;
+  F.cc.replaceChildren(new Option(`Radio setting (now ${S.settings.dmr_cc})`, ''), ...Array.from({ length: 16 }, (_, i) => new Option(i, i)));
+  F.group.replaceChildren(...S.groups.map((g, i) => new Option(g, i)));
+  F.tone.replaceChildren(new Option('None', ''), ...S.tones.map(t => new Option(`Tone ${t.toFixed(1)}`)), ...S.tones.map(t => new Option(`CTCSS ${t.toFixed(1)}`)), ...S.dcs.map(d => new Option(`DCS ${String(d).padStart(3, '0')}`)));
+  [...F.shift.options].filter(o => o.value === 'split').forEach(o => o.remove());
+  if (c) {
+    if (c.shift === 'split') F.shift.add(new Option(`Separate transmit frequency (${mhz(c.tx)})`, 'split'));
+    if (c.tone && ![...F.tone.options].some(o => o.value === c.tone)) F.tone.add(new Option(c.tone));
+    F.name.value = c.name; F.freq.value = mhz(c.freq); F.shift.value = c.shift; F.offset.value = c.shift && c.shift !== 'split' ? mhz(c.offset) : '';
+    F.mode.value = c.rxonly ? c.stock : c.mode; F.private.value = c.private ? '1' : ''; F.target.value = c.target ?? ''; F.slot.value = c.slot ?? 2;
+    F.cc.value = c.cc_from === 'name' ? c.cc : ''; F.ran.value = c.ran ?? 1; F.dgid.value = c.dgid ?? 0; F.ur.value = c.mode === 'D-STAR' ? c.ur : 'CQCQCQ';
+    F.tone.value = c.tone; F.group.value = c.group ?? 0; F.skip.checked = c.skip;
+  } else { F.mode.value = 'DMR'; F.ran.value = 1; F.dgid.value = 0; F.ur.value = 'CQCQCQ'; }
+  const own = k => (S.settings.my_call || '').padEnd(7).slice(0, 7) + k, rp = (v, k) => v && v !== 'DIRECT' ? v : S.settings.my_call ? own(k) : '';
+  F.path.value = c?.mode === 'D-STAR' && c.stock === 'DV' ? 'direct' : 'repeater'; F.rpt1.value = rp(c?.rpt1, 'B'); F.rpt2.value = rp(c?.rpt2, 'G');
+  $('del').hidden = !c; $('undo').hidden = !c || !S.changes.some(x => x.n === c.n); fields(); $('dlg').showModal(); (c ? F.name : F.name).focus();
+}
+const fail = e => { $('ferr').textContent = e.message; $('ferr').hidden = false; };
+F.onsubmit = async e => {
+  e.preventDefault(); const form = Object.fromEntries(new FormData(F)); form.skip = F.skip.checked; form.private = !!form.private; const n = form.n; delete form.n;
+  if (!cur && S.channels.some(c => c.n === Number(n))) return fail(Error(`Channel ${n} is already in use. Choose another number.`));
+  try { await json('/api/channel', { n, form }); $('dlg').close(); await refresh(); } catch (x) { fail(x); } };
+F.mode.oninput = F.shift.oninput = F.private.oninput = F.path.oninput = fields; $('cancel').onclick = () => $('dlg').close();
+$('del').onclick = async () => { try { await json('/api/channel', { n: cur.n, form: null }); $('dlg').close(); await refresh(); } catch (x) { fail(x); } };
+$('undo').onclick = async () => { try { await json('/api/revert', { n: cur.n }); $('dlg').close(); await refresh(); } catch (x) { fail(x); } };
+$('add').onclick = () => openChannel(null);
+$('rows').onclick = e => { const tr = e.target.closest('tr[data-n]'); if (tr) openChannel(S.channels.find(c => c.n === Number(tr.dataset.n))); };
+$('write').onclick = () => { $('wlist').replaceChildren(...S.changes.map(c => el('li', `${c.kind} ${String(c.n).padStart(3, '0')} ${c.name}` + (c.was ? ` (replaces ${c.was})` : '')))); $('wdlg').showModal(); };
+$('wno').onclick = () => $('wdlg').close();
+$('wall').onclick = async () => { $('wdlg').close(); try { await json('/api/revert', {}); await refresh(); } catch (e) { say(e.message); } };
+$('wyes').onclick = async () => { $('wdlg').close(); say(); try { await json('/api/write', { port: $('port').value || null }); watch(); } catch (e) { say(e.message); } };
+addEventListener('beforeunload', e => { if (S?.changes?.length) e.preventDefault(); });
+for (const id of ['q', 'fmode', 'fgroup', 'fwarn']) $(id).oninput = rows; $('show').onchange = settings;
+const tabs = [$('t-ch'), $('t-set')];
+const pick = t => tabs.forEach(x => { const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; $(x.getAttribute('aria-controls')).hidden = !on; });
+tabs.forEach((t, i) => { t.onclick = () => pick(t); t.onkeydown = e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const n = tabs[1 - i]; pick(n); n.focus(); } }; });
+refresh().catch(e => say(e.message));
+</script>
+</body>
+</html>

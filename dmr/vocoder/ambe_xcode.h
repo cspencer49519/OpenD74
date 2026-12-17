@@ -5,7 +5,10 @@
 #define AMBE_XCODE_H
 
 #ifndef XC_DEFAULT_GAIN
-#define XC_DEFAULT_GAIN 0.5f     /* magnitude scale D-STAR model -> AMBE+2 encoder input: level match on host 2026-11-25 */
+/* magnitude scale D-STAR model -> AMBE+2 encoder input. 1.0 = same level: harmonic energy of the decoded AMBE+2 model
+   vs the D-STAR model is -0.1..-0.5 dB on recorded key-ups (as TX_P25_GAIN). It was 0.5 until 2026-12-16, which sent
+   DMR/YSF/NXDN voice 6 dB low: that match compared two decoders with different PCM output scales. */
+#define XC_DEFAULT_GAIN 1.0f
 #endif
 
 enum { XC_IDLE = -1, XC_BUSY = 0, XC_VOICE = 1, XC_SILENCE = 2, XC_MODEL = 3 };

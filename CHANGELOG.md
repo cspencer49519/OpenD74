@@ -1,0 +1,56 @@
+# Changelog
+
+Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
+you update: see [Flash](README.md#flash).
+
+## V0.06b (2026-12-17)
+
+### Check this before you update
+- **The radio now respects DMR color codes.** Earlier versions played any color code and always transmitted on 1. If your
+  repeater or hotspot uses another code, set it (menu 992 or the channel name), or the radio will stay silent on it.
+- **Set your DMR ID** in menu 993 if you have not. The radio no longer transmits DMR without one. Earlier versions fell back
+  to a test ID that was built in, so calls from a radio without an ID went out under someone else's.
+- **Set menu 112 Mic Sensitivity to Medium** if you had turned it up for DMR, YSF or NXDN. These modes used to be sent
+  6 dB too quiet.
+
+### Added
+- **DMR color code**, 0 to 15: menu 992 for the whole radio, or `CC7` in a memory name for one channel. `TS1` / `TS2` in
+  the name sets the timeslot. The UR line shows the code when it is not 1.
+- **Codeplug editor** (`make editor`): reads the radio over USB, edits channels of every mode with their own fields,
+  backs up, writes and checks them. See [Codeplug editor](README.md#codeplug-editor).
+- **MMDVM terminal mode for YSF, P25, DMR and NXDN**, besides D-STAR. YSF and P25 are tested with parrots. DMR and NXDN
+  are not tested yet.
+
+### Fixed
+- **Voice levels.** DMR, YSF and NXDN are transmitted 6 dB louder, at the level of the microphone. Received voice in these
+  modes was about 17 dB too loud and clipped, because one gain term came out wrong on the DSP; it is now clean, and about as
+  loud as FM over the air and as D-STAR in terminal mode.
+- **DMR calls in single-band mode** woke the hotspot but never sent the call.
+- **Freezes during terminal-mode key-ups**, most likely. Seen in test builds: the serial task's stack was too small, and
+  sending to a slow host could block. No freeze in about 30 key-ups since.
+- Typing 999 in the menu opens Reset again, not P25 NAC.
+
+### Known issues
+- The display may stay dark when you key up in terminal mode in the new modes.
+- Keep menu 617 FM Auto Det. on DV on, or received digital voice can be silent.
+
+## V0.05b (2026-12-14)
+- **MMDVM hotspot mode** (menu 997), as the TH-D75's DV Gateway hotspot: the radio is the RF side of a D-STAR hotspot.
+
+## V0.04b (2026-12-13)
+- **MMDVM terminal mode** for D-STAR (menu 997), as the TH-D75's Reflector Terminal Mode, over USB and Bluetooth, with the
+  transmitter off.
+
+## V0.03b (2026-12-13)
+- **Dual D-STAR receive**: both bands decode D-STAR at the same time, as the TH-D75.
+
+## V0.02b (2026-12-13)
+- **P25 Phase 1** receive and transmit, with group and unit calls.
+- Menu 998 P25 NAC, automatic or fixed.
+- **DMR walks the repeater** with one PTT press, with talk-permit and deny beeps. Menu 997 chooses duplex or simplex.
+- **Automatic digital TX trim** (menu 996).
+- Stock beeps are heard on digital channels, and the display stays lit while transmitting.
+
+## V0.01b (2026-12-12)
+- First public version: DMR, YSF, NXDN48 and M17 receive and transmit, POCSAG pager receive, caller ID, per-channel
+  receive modes, UR-field targets, SD-card names and logs, power-on logo, flashing tool.

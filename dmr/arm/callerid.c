@@ -277,6 +277,9 @@ void mmdvm_tx_frame(const volatile uint8_t *d);
 void mmdvm_rx_frame(const volatile uint8_t *d);
 void mmdvm_rx_hdr(const volatile uint8_t *d);
 void mmdvm_rx_event(uint32_t h, const volatile uint8_t *d);
+void mmdvm_frame_start(const volatile uint8_t *d);
+void mmdvm_frame_more(const volatile uint8_t *d);
+void mmdvm_tq_req(const volatile uint8_t *d);
 
 uint64_t dmr_dsp_handler(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
 {
@@ -286,6 +289,9 @@ uint64_t dmr_dsp_handler(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x60u) walk_msg(DSP_MSG_DATA);   /* walk the repeater */
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x63u) mmdvm_rx_frame(DSP_MSG_DATA);   /* MMDVM hotspot: RF */
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x64u) mmdvm_rx_hdr(DSP_MSG_DATA);
+    else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x65u) mmdvm_frame_start(DSP_MSG_DATA);   /* terminal: our modes */
+    else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x66u) mmdvm_frame_more(DSP_MSG_DATA);
+    else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x67u) mmdvm_tq_req(DSP_MSG_DATA);   /* terminal: host frames */
     else {
         if ((h & 0xFu) == 4u) mmdvm_rx_event(h, DSP_MSG_DATA);   /* MMDVM hotspot: band A stock RX events */
         walk_publish();

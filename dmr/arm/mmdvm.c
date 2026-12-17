@@ -19,6 +19,43 @@
 #define CAT_LINEBUF ((void (*)(uint8_t *))0xc00c25e3u)          /* stock: owner-1 consumer, {len,port,data} */
 #define PORT_OUT    ((void (*)(unsigned, const void *, unsigned, unsigned))0xc006351bu)  /* src, data, len, port */
 #define SRC_COM     0x0Bu
+/* Sends to the host never block (radio froze mid key-up with TX lit, 2026-12-15, three times, all over BT).
+ * PORT_OUT (c006351a -> c00449b6 -> BT c0036b74 / USB c009413e) takes a message from the COM pool (id 0x0B = SRC_COM,
+ * 6 KB, table 0xC0142630) with get_mpl TMO_FEVR (c001c612) and posts it to the port task's data queue with TMO_FEVR
+ * (c001c4e4 -> c004b298), halting on an error (c001ada0). If the BT task falls behind, the Com task (our replies;
+ * also the debug CAT) and the DSP-control task (our frames, and the TX state machine) block on its full queue,
+ * while the BT task blocks posting host bytes to the Com task (c00701c4 -> c0044a16, also TMO_FEVR): a deadlock.
+ * port_out() builds the same message itself with the polling variants (c001c648 get, c004b298 with tmo 0) and drops
+ * it on a short pool or a full queue. Message: u16 src, u16 dest task, u32 event, u16 len+4, u16 len, u8 0x5F, data. */
+#define MPL_GET_POL ((int (*)(unsigned, unsigned, void **, unsigned))0xc001c649u)   /* pool, size, &blk, 0 */
+#define MPL_REL     ((void (*)(void *))0xc001c67du)                                  /* blk from MPL_GET_POL */
+#define DTQ_SND     ((int (*)(unsigned, void *, int))0xc004b298u)   /* task, blk - 8, tmo; ARM code (even address) */
+#define COM_STATE   ((int (*)(void))0xc00279f1u)                                     /* as PORT_OUT: 1 -> */
+#define COM_WAKE    ((void (*)(void))0xc0023853u)
+#define PORT_MODE   ((const volatile uint8_t *)0xC235E2C6u)                          /* 1: port owned by CAT */
+#define COM_ROOM    1024u                       /* left in the COM pool for the stock users */
+uint32_t port_drop[3];                          /* debug: messages to the host dropped: COM pool short, port queue
+                                                   full, port not in CAT mode */
+static void port_out(const void *d, unsigned n, unsigned port)
+{
+    uint8_t *m = (uint8_t *)-1;
+    void *b = (void *)-1;
+    const uint8_t *s = (const uint8_t *)d;
+    unsigned i, task = port == 1u ? 0x13u : 9u;
+    if (COM_STATE() == 1) COM_WAKE();
+    if (PORT_MODE[port] != 1u) { port_drop[2]++; return; }
+    if (MPL_GET_POL(SRC_COM, COM_ROOM, &b, 0) != 0 || b == (void *)-1 || !b) { port_drop[0]++; return; }
+    MPL_REL(b);
+    if (MPL_GET_POL(SRC_COM, n + 16u, (void **)&m, 0) != 0 || m == (uint8_t *)-1 || !m) { port_drop[0]++; return; }
+    *(uint16_t *)(m + 0) = SRC_COM;
+    *(uint16_t *)(m + 2) = (uint16_t)task;
+    *(uint32_t *)(m + 4) = port == 1u ? 0x01304801u : 0x00900401u;
+    *(uint16_t *)(m + 10) = (uint16_t)(n + 4u);
+    *(uint16_t *)(m + 12) = (uint16_t)n;
+    m[14] = 0x5F;
+    for (i = 0; i < n; i++) m[16 + i] = s[i];
+    if (DTQ_SND(task, m - 8, 0) != 0) { MPL_REL(m); port_drop[1]++; }
+}
 
 #define CMD_GET_VERSION 0x00
 #define CMD_GET_STATUS  0x01
@@ -29,11 +66,23 @@
 #define CMD_DSTAR_DATA  0x11
 #define CMD_DSTAR_LOST  0x12
 #define CMD_DSTAR_EOT   0x13
+#define CMD_DMR_DATA2   0x1A
+#define CMD_DMR_LOST2   0x1B
+#define CMD_YSF_DATA    0x20
+#define CMD_YSF_LOST    0x21
+#define CMD_P25_HDR     0x30
+#define CMD_P25_LDU     0x31
+#define CMD_P25_LOST    0x32
+#define CMD_NXDN_DATA   0x40
+#define CMD_NXDN_LOST   0x41
 #define CMD_ACK         0x70
 #define CMD_NAK         0x7F
 #define MODE_DSTAR_BIT  0x01
 
-static const char version_desc[] = "OpenD74 TH-D74 MMDVM D-Star terminal";
+/* v1 reports no capabilities: hosts infer them from the text (ReflectorLink treats "... D-Star terminal" as D-STAR
+   only), and the status's mode byte says what is enabled */
+static const char version_desc[] = "OpenD74 TH-D74 MMDVM terminal";
+#define MODES_TERM      0x1Fu                   /* D-Star, DMR, YSF, P25, NXDN */
 
 /* per-port frame assembler */
 static struct { uint8_t buf[256]; uint16_t n, want; } asm_[2];
@@ -99,12 +148,13 @@ static uint8_t mm_port;                         /* port the host last used */
 static void mlog(unsigned dir, unsigned port, uint8_t cmd, unsigned len, const volatile uint8_t *p);
 static void tx_out(uint8_t cmd, const volatile uint8_t *p, unsigned n)   /* own buffer: DSP-control task */
 {
-    uint8_t f[48];
+    static uint8_t f[256];
+    if (n > 252u) n = 252u;
     unsigned i;
     f[0] = 0xE0; f[1] = (uint8_t)(n + 3); f[2] = cmd;
     for (i = 0; i < n; i++) f[3 + i] = p[i];
     mlog(1, mm_port, cmd, n, p);
-    PORT_OUT(SRC_COM, f, n + 3, mm_port);
+    port_out(f, n + 3, mm_port);
 }
 /* D-STAR header CRC (CCITT, reflected 0x8408, init 0xFFFF, inverted; little-endian at bytes 39..40) */
 static void hdr_crc(uint8_t *h)
@@ -168,7 +218,96 @@ void mmdvm_dsp_req(const volatile uint8_t *d)
 }                          /* debug: frames, cmds, acks, naks, bad, cat bytes, lb frames, replays */
 
 static uint8_t out[260];
+uint8_t mmdvm_host_cc = 0xFF;                   /* SET_CONFIG colour code (0xFF = none yet) */
 static void hs_header(const uint8_t *h);
+
+/* ---- terminal mode, our modes (DMR, YSF, P25, NXDN) ----
+ * Host -> radio: frames (control byte + raw channel bits, as MMDVMHost sends them) queue here for the DSP, which plays
+ * them on band A through our receivers. Radio -> host: the DSP sends each frame our framers make during an RF-off
+ * key-up in chunks (class 0 cmd 0x65 start {mmdvm cmd, length, up to 14 bytes}, cmd 0x66 continuation {offset, up to
+ * 15 bytes}); complete frames go to the host as the MMDVM command. */
+#define MQ_N 24u
+static struct { uint8_t cmd, len; uint8_t d[218]; } mq[MQ_N];
+static volatile uint8_t mq_wr, mq_rd;
+uint32_t mq_cnt[6];                             /* debug: frames in, dropped (full), to DSP, frames out, chunk errors,
+                                                   lost markers out */
+static uint8_t mq_space(void)
+{
+    uint8_t used = (uint8_t)(mq_wr - mq_rd);
+    return used >= MQ_N ? 0u : (uint8_t)(MQ_N - used);
+}
+/* shared ring for the DSP (shram, ARM writes only): +0 magic, +4 seq, +5 active, +6 wr, +7 eot; +64: 8 slots of 224
+   bytes {mmdvm cmd, n, ctl + frame (n bytes)}. The DSP asks for refills with class 0 cmd 0x67 {seq, rd, ended}. */
+#define TQ       ((volatile uint8_t *)0x80001400u)
+#define TQ_MAGIC 0x51544D4Du                   /* "MMTQ" */
+#define TQ_SLOTS 8u
+#define TQ_SLOT  224u
+static uint8_t tq_seq, tq_wr, tq_call, tq_eot;
+static void tq_fill(uint8_t rd)
+{
+    unsigned i;
+    while ((uint8_t)(tq_wr - rd) < TQ_SLOTS && mq_rd != mq_wr) {
+        volatile uint8_t *sl = TQ + 64u + (tq_wr % TQ_SLOTS) * TQ_SLOT;
+        const uint8_t *e = &mq[mq_rd % MQ_N].cmd;
+        unsigned n = mq[mq_rd % MQ_N].len;
+        sl[0] = e[0]; sl[1] = (uint8_t)n;
+        for (i = 0; i < n; i++) sl[2 + i] = mq[mq_rd % MQ_N].d[i];
+        mq_rd++;
+        TQ[6] = ++tq_wr;
+        mq_cnt[2]++;
+    }
+    if (tq_eot && mq_rd == mq_wr) TQ[7] = 1;
+}
+static void mq_put(uint8_t cmd, const uint8_t *p, unsigned n)
+{
+    unsigned i;
+    if (cmd == CMD_DMR_LOST2 || cmd == CMD_YSF_LOST || cmd == CMD_P25_LOST || cmd == CMD_NXDN_LOST) {
+        if (tq_call) { tq_eot = 1; if (mq_rd == mq_wr) TQ[7] = 1; }   /* the DSP ends after the last frame */
+        return;
+    }
+    if (n < 2u || n > sizeof mq[0].d) return;
+    if ((uint8_t)(mq_wr - mq_rd) >= MQ_N) { mq_cnt[1]++; return; }
+    mq[mq_wr % MQ_N].cmd = cmd;
+    mq[mq_wr % MQ_N].len = (uint8_t)n;
+    for (i = 0; i < n; i++) mq[mq_wr % MQ_N].d[i] = p[i];
+    mq_wr++;
+    mq_cnt[0]++;
+    if (!tq_call) {                             /* a new host call: new ring sequence, first slots now */
+        tq_call = 1; tq_eot = 0; tq_wr = 0;
+        *(volatile uint32_t *)TQ = TQ_MAGIC;
+        TQ[5] = 0; TQ[6] = 0; TQ[7] = 0;
+        TQ[4] = ++tq_seq;
+        tq_fill(0);
+        TQ[5] = 1;
+    }
+}
+void mmdvm_tq_req(const volatile uint8_t *d)   /* task 0xF: class 0 cmd 0x67 {seq, rd, ended} */
+{
+    if (d[0] != tq_seq || !tq_call) return;
+    if (d[2]) { tq_call = 0; TQ[5] = 0; return; }   /* the DSP ended the call: the next frame starts a new one */
+    tq_fill(d[1]);
+}
+static uint8_t fo_buf[220], fo_cmd, fo_len, fo_have;
+void mmdvm_frame_start(const volatile uint8_t *d)   /* cmd 0x65 {mmdvm cmd, length, data[0..13]} */
+{
+    unsigned i, k;
+    if (!mmdvm_term) return;
+    fo_cmd = d[0]; fo_len = d[1]; fo_have = 0;
+    if (fo_len > sizeof fo_buf) { mq_cnt[4]++; fo_len = 0; return; }
+    if (fo_len == 0u) { tx_out(fo_cmd, d, 0); mq_cnt[5]++; return; }   /* a LOST marker */
+    k = fo_len < 14u ? fo_len : 14u;
+    for (i = 0; i < k; i++) fo_buf[i] = d[2 + i];
+    fo_have = (uint8_t)k;
+    if (fo_have >= fo_len) { tx_out(fo_cmd, fo_buf, fo_len); mq_cnt[3]++; fo_len = 0; }
+}
+void mmdvm_frame_more(const volatile uint8_t *d)    /* cmd 0x66 {offset, data[0..14]} */
+{
+    unsigned i, off = d[0];
+    if (!mmdvm_term || !fo_len) return;
+    if (off != fo_have) { mq_cnt[4]++; fo_len = 0; return; }    /* a chunk went missing: drop the frame */
+    for (i = 0; i < 15u && fo_have < fo_len; i++) fo_buf[fo_have++] = d[1 + i];
+    if (fo_have >= fo_len) { tx_out(fo_cmd, fo_buf, fo_len); mq_cnt[3]++; fo_len = 0; }
+}
 static int hs_busy(void);
 
 /* debug traffic log (read with thd74dbg peek): 8-byte entries {dir (0 host->radio, 1 radio->host), port, cmd, len,
@@ -199,7 +338,7 @@ static void send(unsigned port, uint8_t cmd, const uint8_t *p, unsigned n)
     out[0] = 0xE0; out[1] = (uint8_t)(n + 3); out[2] = cmd;
     for (i = 0; i < n; i++) out[3 + i] = p[i];
     mlog(1, port, cmd, n, p);
-    PORT_OUT(SRC_COM, out, n + 3, port);
+    port_out(out, n + 3, port);
 }
 static void ack(unsigned port, uint8_t cmd) { send(port, CMD_ACK, &cmd, 1); mmdvm_cnt[2]++; }
 static void nak(unsigned port, uint8_t cmd, uint8_t err)
@@ -211,7 +350,7 @@ static void nak(unsigned port, uint8_t cmd, uint8_t err)
 /* replay in batches of whole frames (one port message per ~512 bytes: the Com task's message pool stays small) */
 static uint8_t rb[512];
 static unsigned rb_n;
-static void rb_flush(unsigned port) { if (rb_n) PORT_OUT(SRC_COM, rb, rb_n, port); rb_n = 0; }
+static void rb_flush(unsigned port) { if (rb_n) port_out(rb, rb_n, port); rb_n = 0; }
 static void rb_put(unsigned port, uint8_t cmd, const uint8_t *p, unsigned n)
 {
     unsigned i;
@@ -251,20 +390,30 @@ static void frame(unsigned port, const uint8_t *f, unsigned len)
         /* as the TH-D75 (research/mmdvm_modem.md: E0 0A 01 01 01 tx 7F 00 00 00): in terminal mode the state is always
            D-Star (BlueDV Connect never sends SET_MODE and holds its network audio while the modem reads idle) and the
            space at most 127 (a host may read the byte as signed) */
+        /* v1: modes, state, flags, space D-Star, DMR slot 1, DMR slot 2, YSF, P25, NXDN, POCSAG. Our modes: terminal
+           mode only, space in frames of the host -> radio queue */
         uint8_t on = mmdvm_term || mmdvm_hot;
         uint16_t space = on ? (uint16_t)(FIFO_N - (uint16_t)(fifo_wr - fifo_rd)) : (uint16_t)(LB_MAX - lb_n);
-        uint8_t s[7] = { MODE_DSTAR_BIT, on ? 1u : st_mode, (uint8_t)((st_tx || hs_busy()) ? 0x01 : 0x00),
-                         (uint8_t)(space > 127 ? 127 : space), 0, 0, 0 };
+        uint8_t ms = mmdvm_term ? mq_space() : 0u;
+        uint8_t s[10] = { mmdvm_term ? MODES_TERM : MODE_DSTAR_BIT,
+                          (mmdvm_term && st_mode >= 2u) ? st_mode : on ? 1u : st_mode,
+                          (uint8_t)((st_tx || hs_busy()) ? 0x01 : 0x00),
+                          (uint8_t)(space > 127 ? 127 : space), 0, ms, ms, ms, ms, 0 };
         send(port, CMD_GET_STATUS, s, sizeof s);
         break;
     }
     case CMD_SET_CONFIG:
+        if (n >= 7u) mmdvm_host_cc = p[6] & 0x0Fu;   /* v1: DMR colour code (our DMR key-ups in terminal mode) */
         ack(port, cmd);                         /* hosts (BlueDV, MMDVMHost) may enable more modes: only D-Star works,
                                                    SET_MODE refuses the others */
         break;
-    case CMD_SET_MODE:
-        if (n >= 1 && p[0] <= 1) { st_mode = p[0]; ack(port, cmd); }
+    case CMD_SET_MODE:                          /* 0 idle, 1 D-Star; 2 DMR, 3 YSF, 4 P25, 5 NXDN in terminal mode */
+        if (n >= 1 && (p[0] <= 1u || (mmdvm_term && p[0] <= 5u))) { st_mode = p[0]; ack(port, cmd); }
         else nak(port, cmd, 4);
+        break;
+    case CMD_DMR_DATA2: case CMD_DMR_LOST2: case CMD_YSF_DATA: case CMD_YSF_LOST:
+    case CMD_P25_HDR: case CMD_P25_LDU: case CMD_P25_LOST: case CMD_NXDN_DATA: case CMD_NXDN_LOST:
+        if (mmdvm_term) mq_put(cmd, p, n);     /* our modes, terminal mode: to band A's receivers */
         break;
     case CMD_SET_FREQ:
         ack(port, cmd);
@@ -291,6 +440,13 @@ static void frame(unsigned port, const uint8_t *f, unsigned len)
         break;
     }
 }
+
+/* Stack of the Com task (id 11), which runs everything below plus all CAT commands. Stock gives it 512 bytes at
+   0xC235573C; with mmdvm_com's frame under every CAT command the measured high-water mark was 396, including the 72
+   bytes the kernel pushes on the task's own stack when an interrupt preempts it. An overflow runs into the timer
+   task's live stack just below. Makefile STACK_PATCHES points the stock task table here. The kernel fills it with the
+   task id (0x0B) at creation, so the unused part can be read back. */
+uint8_t com_stack[2048] __attribute__((aligned(8)));
 
 /* replaces the Com router's call to the CAT line buffer (c008f3be): split MMDVM frames out of the chunk */
 void mmdvm_com(uint8_t *m)

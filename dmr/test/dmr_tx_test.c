@@ -219,6 +219,50 @@ int main(int argc, char **argv)
             printf("wrote %s\n", argv[3]);
         }
     }
+    /* 4: colour code filter: every TX code against wanted = same / other / any, clean and with noise; late entry */
+    {
+        int cc, mode, noisy;
+        for (noisy = 0; noisy < 2; noisy++)
+        for (mode = 0; mode < 4; mode++) {            /* 0 match, 1 mismatch, 2 any, 3 match, joined mid-call */
+            long fr_min = 1L << 30, fr_max = 0;
+            int lc_min = 1 << 30, lc_max = 0, cc_bad = 0;
+            for (cc = 0; cc < 16; cc++) {
+                static dmr_tx_t t;
+                static dmr_rx_t rx;
+                int16_t blk[24];
+                int nblk;
+                unsigned rnd = 12345u + (unsigned)cc;
+                rx_frames = 0; rx_lc[1] = rx_lc[2] = 2;       /* no prints */
+                setup(&t, 1); t.cc = cc;
+                dmr_tx_start(&t);
+                dmr_rx_init(&rx, on_voice, NULL, NULL);
+                rx.lc_cb = on_lc;
+                rx.cc_want = mode == 2 ? -1 : mode == 1 ? (cc + 1 + cc % 15) % 16 : cc;
+                if (mode == 1 && rx.cc_want == cc) rx.cc_want = (cc + 1) % 16;
+                for (nblk = 0; nblk < 2 * 2000 * 3; nblk++) {
+                    if (nblk == 2 * 2000 * 2) dmr_tx_stop(&t);
+                    dmr_tx_render(&t, blk, 24);
+                    if (mode == 3 && nblk < 4000) continue;
+                    for (i = 0; i < 24; i++) {
+                        int nz = 0, q;
+                        if (noisy) for (q = 0; q < 8; q++) { rnd = rnd * 1103515245u + 12345u; nz += (int)(rnd >> 16 & 1023) - 512; }
+                        blk[i] = (int16_t)(blk[i] - 2800 + nz);
+                    }
+                    dmr_rx_process(&rx, blk, 24);
+                }
+                if (rx.cc_rx >= 0 && rx.cc_rx != cc) cc_bad++;
+                if (rx_frames < fr_min) fr_min = rx_frames;
+                if (rx_frames > fr_max) fr_max = rx_frames;
+                if (rx_lc[1] + rx_lc[2] - 4 < lc_min) lc_min = rx_lc[1] + rx_lc[2] - 4;
+                if (rx_lc[1] + rx_lc[2] - 4 > lc_max) lc_max = rx_lc[1] + rx_lc[2] - 4;
+            }
+            printf("CC 0..15, %s, %s: voice frames %ld..%ld, LCs %d..%d, wrong code decoded %d\n", noisy ? "noisy" : "clean",
+                   mode == 0 ? "wanted = sent" : mode == 1 ? "wanted = other" : mode == 2 ? "any" : "wanted = sent, late entry",
+                   fr_min, fr_max, lc_min, lc_max, cc_bad);
+            if (mode == 1 ? fr_max || lc_max : !fr_min) bad++;
+            if (!noisy && cc_bad) bad++;
+        }
+    }
     printf(bad ? "FAIL\n" : "PASS\n");
     return bad != 0;
 }

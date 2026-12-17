@@ -61,7 +61,7 @@ int main(int argc, char **argv)
     if (getenv("SIM_TXCFG")) {
         unsigned k = 0, fl = 0, sl = 2, d = 0; char call[16] = "";
         sscanf(getenv("SIM_TXCFG"), "%u,%u,%u,%u,%15s", &k, &fl, &sl, &d, call);
-        sim_txcfg[0] = 0x54524D44u; sim_txcfg[1] = k | fl << 8 | sl << 16 | 1u << 24; sim_txcfg[2] = d;
+        sim_txcfg[0] = 0x54524D44u; sim_txcfg[1] = k | fl << 8 | sl << 16 | (k == 1 && getenv("SIM_TXCC") ? (uint32_t)atoi(getenv("SIM_TXCC")) << 24 | 1u << 28 : 1u << 24); sim_txcfg[2] = d;
         memset(sim_txcfg + 5, ' ', 12); memcpy(sim_txcfg + 5, call, strlen(call) < 12 ? strlen(call) : 12);
         if (getenv("SIM_SRC")) sim_txcfg[3] = (uint32_t)atol(getenv("SIM_SRC"));   /* DMR / NXDN source ID */
         if (getenv("SIM_M17DST")) {   /* M17 (kind 4): destination text after "M17", as the ARM packs it */

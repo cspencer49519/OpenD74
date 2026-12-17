@@ -54,7 +54,7 @@ typedef uint64_t (*handler_t)(uint32_t, uint32_t, uint32_t, uint32_t);
 uint8_t walk_beep_permit = 0x2b;
 uint8_t walk_beep_deny = 0x21;
 
-static uint8_t our_drop, rekey_pending, rel_wait, rel_posted;
+static uint8_t our_drop, rekey_pending, rel_wait, rel_posted, sm_idle;
 uint32_t walk_cnt;                  /* debug (ZR): drops | keys << 8 | fails << 16 | watchdog releases << 24 */
 
 static int phys_held(void) { return !((GPIO01_IN >> 7) & 1u); }
@@ -111,6 +111,9 @@ void walk_msg(const volatile uint8_t *d)
     int tx = PTT_STATE(b) == 2 && DV_SUB(b) == 3;                 /* the radio is transmitting */
     int idle = PTT_STATE(b) == 0 && DV_SUB(b) < 3;                /* back in receive */
     uint16_t sm = SM1;
+    /* slot 1 back in receive: 5 / 6 in dual band; in single band the other receiver is off and it rests in 2 (stock
+       takes a key-up there too). 2 is also passed through on the way to 4..6, so it must last a few requests (20 ms) */
+    sm_idle = sm == 2 ? (uint8_t)(sm_idle < 4 ? sm_idle + 1 : 4) : 0;
     if (tx) rekey_pending = 0;
     if (idle) our_drop = 0;
     switch (d[0]) {
@@ -118,7 +121,7 @@ void walk_msg(const volatile uint8_t *d)
         if (held && tx && sm == 10 && !our_drop) { our_drop = 1; inject_ptt(0); walk_cnt += 1u; }
         break;
     case 2:                                                      /* KEY */
-        if (held && idle && (sm == 5 || sm == 6) && !rekey_pending) { rekey_pending = 1; inject_ptt(1); walk_cnt += 1u << 8; }
+        if (held && idle && (sm == 5 || sm == 6 || sm_idle >= 3) && !rekey_pending) { rekey_pending = 1; inject_ptt(1); walk_cnt += 1u << 8; }
         break;
     case 3:                                                      /* PERMIT */
         if (held) stock_beep(walk_beep_permit);

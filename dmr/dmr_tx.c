@@ -296,6 +296,7 @@ TX_COLD int dmr_tx_next_burst(dmr_tx_t *t, uint8_t *b)
         m[7] = (uint8_t)(t->src >> 16); m[8] = (uint8_t)(t->src >> 8); m[9] = (uint8_t)t->src;
         if (t->tag) { m[2] = (uint8_t)t->tag; m[3] = (uint8_t)t->bal; }   /* measurement tag, mean balance */
         wake_burst(t, m, b);
+        t->ctl = 0x43;
         if (++t->count >= t->n_wake) {
             t->count = 0; t->phase = t->n_hdr > 0 ? DMR_TX_HDR : DMR_TX_VOICE;
             /* a duplex hotspot starts its slot clock a fixed delay after hearing the wake-up, so which of its
@@ -314,6 +315,7 @@ TX_COLD int dmr_tx_next_burst(dmr_tx_t *t, uint8_t *b)
         bptc19696(m, b);
         slot_type(b, t->cc, dt);
         put_bits(b, 108, t->bs_sync ? SYNC_BS_DATA : SYNC_MS_DATA, 48);
+        t->ctl = (uint8_t)(0x40 | dt);
         if (t->phase == DMR_TX_HDR) {
             if (++t->count >= t->n_hdr) { t->count = 0; t->phase = DMR_TX_VOICE; t->vburst = 0; }
         } else if (++t->count >= t->n_term) { t->count = 0; t->phase = DMR_TX_DONE; }
@@ -334,6 +336,7 @@ TX_COLD int dmr_tx_next_burst(dmr_tx_t *t, uint8_t *b)
             emb(b, t->cc, 0, lcss[v]);
             if (v <= 4) for (i = 0; i < 32; i++) putb(b, 116 + i, t->emb[(v - 1) * 32 + i]);
         }
+        t->ctl = (uint8_t)(v ? v : 0x20);
         t->vburst = (v + 1) % 6;
         break;
     }

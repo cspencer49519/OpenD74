@@ -48,12 +48,16 @@ UI_PATCHES = --word c013db98=strip_a:00000000 --word c013dbb8=strip_b:00000000 \
 #  and the adr at 0xC0060208 becomes ldr from the old table's first word, which then holds ed_desc
 MENU_PATCHES = $(foreach a,c003ed58 c005f150 c0069a7c c0088034 c012ea2c c012ef2c,--word $(a)=menu_items:c012f138) \
 	--half c012f0f0=4911:a111 --half c012f118=4807:a007 --word c012f138=menu_items:00050036 \
-	--half c012f106=2dcf:2dc9 --half c012ed3c=2dcf:2dc9 --half c012ed42=22ce:22c8 --half c0150430=0009:0003 \
+	--half c012f106=2dd0:2dc9 --half c012ed3c=2dd0:2dc9 --half c012ed42=22cf:22c8 --half c0150430=000a:0003 \
 	--half c005e5f8=4b06:a306 --word c005e614=str_map:00010099 \
 	$(foreach a,c005e850 c005eb7c c005ee5c c005f144 c005f3b8 c005f5c4 c005f8fc c005fbc0 c005ff54,--word $(a)=ed_desc:c0060240) \
 	--half c0060208=480d:a00d --word c0060240=ed_desc:007f7f00 \
 	--half c0000238=4b00:b538 --half c000023a=4718:0004 --ptr c000023c=t0_label:f00f000d \
-	--bl c005eba2=ed_key:c005f5c8
+	--bl c005eba2=ed_key:c005f5c8 \
+	--bl c012ee5e=menu_num:c00304ec --bl c012e6e4=menu_digit:c012ea98 --bl c012e742=menu_digit:c012ea98 \
+	--bl c013b0e2=menu_voice:c010febe
+#  Item 207 = "DMR Color Code" (bounds 208 / wrap 207, System full at 10 items), numbered 992: number drawing, digit
+#  keys 2 / 9 and voice guide go through menu_num / menu_digit / menu_voice
 # SD DMR-ID lookup (sdlook.c): Fs task main loop's dispatcher call -> fs_hook (handles 0x01208001, else stock)
 SD_PATCHES = --bl c01644b8=fs_hook:c007fef0
 # digital TX frequency trim (trim.c): TX-on frequency call, list editor 130 for menu item 204 (996)
@@ -74,13 +78,16 @@ MMDVM_PATCHES = --bl c008f3be=mmdvm_com:c00c25e2 \
 	--bl c00c3406=term_tx_prep:c00c55de --bl c00c399c=term_tx_step:c00c56c8 --bl c00c39d8=term_tx_step:c00c56c8 \
 	--bl c00c5702=term_pa_on:c00632cc \
 	--bl c00f0aa6=hs_txcfg:c00ecd30 --bl c00f0aaa=hs_txhdr:c00ecfe8
+# Com task (id 11) stack: task table 0xC01512BC, stride 0x1C: size 0x200 -> 0x800, base -> com_stack (mmdvm.c); and the
+# base in the Sys task's stack-overflow check (table 0xC0095098 {base, fill word} x 25): a mismatch there is fatal
+STACK_PATCHES = --half c01513e0=0800:0200 --word c01513e4=com_stack:c235573c --word c00950e8=com_stack:c235573c
 # terminal-mode TX with the transmitter off (mmdvm.c, research/rf_off_tx.md): TX prepare (handler 17), the state-8/9
 # step dispatcher calls and the PA-on call go through mmdvm.c; with mmdvm_term off they call the stock functions
 # version shown on the radio (version.c): version getter c006a72c -> ldr r3,[pc,#0]; bx r3; .word fw_version
 VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730=fw_version:24092500 \
-	--bytes c00000a0=56302e303562202020202020202020:56312e31312e303030202020202020 \
+	--bytes c00000a0=56302e303662202020202020202020:56312e31312e303030202020202020 \
 	--bl c002b0d2=stock_version:c0027a50 --bl c00b6200=stock_version:c0027a50
-# (header version field "V1.11.000" -> "V0.05b": bootloader "Current Version" + update-protocol compare;
+# (header version field "V1.11.000" -> "V0.06b": bootloader "Current Version" + update-protocol compare;
 #  CAT FV and c00b6200 keep reading "V1.11.000" through stock_version)
 # dual D-STAR receive, as the TH-D75 (research/dual_dstar.md): the stock DSP already runs a D-STAR receiver and an
 # AMBE decoder per band and mixes both; only these UI-task checks keep the second band out of DV/DR. DV is allowed
@@ -104,7 +111,7 @@ DUAL_PATCHES = --half c008d83a=fb6e:fa12 --half c008d83c=28ff:2801 --bl c008d872
 	--ptr c016016c=rxw_ed03:c0044125 --ptr c0160174=rxw_ed04:c004412d --ptr c016017c=rxw_ed02:c0044135 \
 	--ptr c0160184=rxw_ed05:c004413d --ptr c016018c=rxw_ed07:c0044145
 image: callerid.elf
-	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(BEEP_PATCHES) $(DUAL_PATCHES) $(MMDVM_PATCHES) $(LOGO_PATCH)
+	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(BEEP_PATCHES) $(DUAL_PATCHES) $(MMDVM_PATCHES) $(STACK_PATCHES) $(LOGO_PATCH)
 
 clean:
 	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o logo.o callerid.elf debugcat.o debugcat.elf

@@ -523,7 +523,10 @@ mbe_decodeAmbe2450Parms (char *ambe_d, mbe_parms * cur_mp, mbe_parms * prev_mp)
       Sum42 += Tl[l];
     }
   Sum42 = Sum42 / (float) cur_mp->L;
-  BigGamma = cur_mp->gamma - ((float) 0.5 * (log ((float) cur_mp->L) / log ((float) 2))) - Sum42;
+  /* 0.5 * log2(L) in single precision. With the double-precision division of the original line the DSP lost nearly the
+     whole term (measured on the radio 2026-12-17: log2Ml 2.84 too high at L = 56, 17 dB, clipping; the same source is
+     right on the host and the machine code looks right, cause in the hardware/compiler not found). */
+  BigGamma = cur_mp->gamma - 0.5f * 1.44269504f * (float) log ((float) cur_mp->L) - Sum42;
   //BigGamma=cur_mp->gamma - ((float)0.5 * log((float)cur_mp->L)) - Sum42;
 
   // Part 3
