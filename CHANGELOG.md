@@ -3,6 +3,15 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## Codeplug editor hotfix: Windows (2026-12-18)
+
+The firmware is still V0.07b.
+
+- **The editor now finds the radio on Windows.** It looked only for macOS and Linux port names, so on Windows it always
+  said "No radio found". Now it finds the radio by its USB ID, the same way `install.py` does, on every system.
+  Start it on Windows with `.venv\Scripts\python editor\editor.py`.
+- If another program (MCP-D74, a terminal) has the port open on Windows, the editor now says so.
+
 ## Codeplug editor: the whole codeplug (2026-12-18)
 
 The firmware is still V0.07b. This is the editor on your computer (`make editor`).

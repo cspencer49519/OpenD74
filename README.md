@@ -473,6 +473,9 @@ editor, a page that runs on your computer and opens in the browser:
 make editor         # or: .venv/bin/python editor/editor.py      ->  http://127.0.0.1:7474
 ```
 
+On Windows: `.venv\Scripts\python editor\editor.py`. The editor finds the radio by its USB ID, so it picks the right
+COM port by itself.
+
 1. Connect the radio with USB, turn it on normally, and choose **Read radio** (about 8 seconds).
 2. Edit on the tabs. Each mode shows only the fields it needs, and the editor refuses anything the radio would not
    understand, such as a name with no room left for its `CC7`.
@@ -513,7 +516,8 @@ repeater or a duplex hotspot ignores a direct call; Pi-Star then logs "non repea
 - It opens its own files only, not MCP-D74's `.d74` files, and it writes only changes to what it has just read from the
   radio. It can't put a whole old backup back yet, so keep a copy of your radio's data made with MCP-D74 or the SD card
   export too.
-- It is tested on macOS. Linux should work.
+- It is tested on macOS. Linux and Windows should work. Before 2026-12-18 it couldn't find the radio on Windows,
+  because it looked only for macOS and Linux port names.
 
 The page is served to your own computer only. Codeplug files and backups contain your callsign and IDs, so be careful who
 you share them with.

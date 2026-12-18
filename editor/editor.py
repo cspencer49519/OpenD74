@@ -33,7 +33,7 @@ class Radio:
         try:
             self.s = serial.Serial(port, 115200, timeout=1, write_timeout=3, exclusive=True)
         except serial.SerialException as e:
-            if 'lock' in str(e).lower() or 'busy' in str(e).lower():
+            if any(w in str(e).lower() for w in ('lock', 'busy', 'denied')):     # Windows: 'Access is denied'
                 raise OSError('Another program is using the radio. Close it and try again.') from e
             raise OSError("Can't open the radio's USB port. Check the cable and that the radio is on.") from e
         self.s.reset_input_buffer()
@@ -133,8 +133,17 @@ def write_channels(radio, base, img, progress=lambda f: None):
             pass                                  # the radio leaves programming mode by itself after a while
 
 
+USB_ID = (0x2166, 0x600B)                   # the TH-D74 (as in install.py)
+
+
 def ports():
-    return sorted(glob.glob('/dev/cu.usbmodem*') + glob.glob('/dev/ttyACM*'))
+    """the radio's serial port on any system: COM3 on Windows, /dev/cu.usbmodem… on macOS, /dev/ttyACM… on Linux"""
+    try:
+        from serial.tools import list_ports
+        found = [p.device for p in list_ports.comports() if (p.vid, p.pid) == USB_ID]
+    except Exception:
+        found = []
+    return sorted(set(found)) or sorted(glob.glob('/dev/cu.usbmodem*') + glob.glob('/dev/ttyACM*'))
 
 
 class State:
