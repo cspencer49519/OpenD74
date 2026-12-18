@@ -8,6 +8,32 @@ import struct
 
 IMAGE_SIZE = 0x50000
 CHANNELS = 1000                 # ordinary memories; above them: scan limits, priority, WX, call channels
+ALL = 1137                      # 1000..1099 program scan L0/U0..L49/U49, 1100 priority, 1101..1110 weather (K),
+                                # 1131..1136 call channels (research/codeplug_map.md)
+CALL_NAMES = 0x14700            # call channel k's name: 0x14700 + 16k, not in the name array
+SPECIAL_GROUP = {range(1000, 1100): 0x1E, range(1100, 1101): 0x1F, range(1131, 1137): 0x22}
+CALL_LABELS = ['Call 144 FM', 'Call 144 DV', 'Call 220 FM', 'Call 220 DV', 'Call 430 FM', 'Call 430 DV']
+
+
+def label(n):
+    if n < CHANNELS:
+        return f'{n:03d}'
+    if n < 1100:
+        return f'{"LU"[n % 2]}{(n - 1000) // 2}'
+    if n == 1100:
+        return 'Priority'
+    if n < 1131:
+        return f'WX {n - 1100}'
+    return CALL_LABELS[n - 1131]
+
+
+def editable(n):
+    # memories, scan limits, priority and call channels; not the weather channels (factory data)
+    return 0 <= n < 1101 or 1131 <= n < ALL
+
+
+def name_addr(n):
+    return CALL_NAMES + 16 * (n - 1131) if n >= 1131 else NAMES + 16 * n
 FLAGS, RECORDS, NAMES, GROUP_NAMES = 0x2000, 0x4000, 0x10000, 0x10000 + 1152 * 16
 GROUPS = 30
 
@@ -76,14 +102,15 @@ def channel(img, n):
     o = RECORDS + n // 6 * 256 + n % 6 * 40
     r = img[o:o + 40]
     freq, offs = struct.unpack('<II', r[:8])
-    name, ur = text(img[NAMES + 16 * n:NAMES + 16 * n + 16]), text(r[15:23])
+    name, ur = text(img[name_addr(n):name_addr(n) + 16]), text(r[15:23])
     stock = MODES[r[9] >> 4 & 7]
     t, shift = r[10], r[10] & 3
     split = bool(t & 4)
     c = {'n': n, 'name': name, 'freq': freq, 'stock': stock, 'step': STEPS[r[8] >> 4] if r[8] >> 4 < 12 else '?',
          'shift': 'split' if split else ('', '+', '-', '?')[shift], 'offset': offs if split or shift else 0,
          'tx': offs if split else freq + offs if shift == 1 else freq - offs if shift == 2 else freq,
-         'ur': '', 'group': f[2] if f[2] < GROUPS else None, 'skip': bool(f[1] & 1), 'tone': '', 'warn': []}
+         'ur': '', 'group': f[2] if f[2] < GROUPS and n < CHANNELS else None, 'skip': bool(f[1] & 1) and n < CHANNELS,
+         'tone': '', 'warn': [], 'label': label(n)}
     if t & 0x80 and r[11] < len(TONES):
         c['tone'] = f'Tone {TONES[r[11]]}'
     elif t & 0x40 and r[12] < len(TONES):
@@ -161,8 +188,11 @@ def decode(img):
         if c['mode'] == 'DMR':
             c['cc_from'] = 'menu 992' if c['cc'] is None else 'name'
             c['cc'] = s['dmr_cc'] if c['cc'] is None else c['cc']
-    return {'channels': ch, 'settings': s,
-            'groups': [text(img[GROUP_NAMES + 16 * g:GROUP_NAMES + 16 * g + 16]) or f'Group {g}' for g in range(GROUPS)]}
+    special = [channel(img, n) or {'n': n, 'label': label(n), 'empty': True}
+               for n in list(range(1000, 1111)) + list(range(1131, ALL))]
+    special = [c for c in special if c['n'] < 1101 or c['n'] >= 1131 or not c.get('empty')]
+    return {'channels': ch, 'settings': s, 'lists': lists(img), 'menu': menu(img), 'special': special, **dstar_lists(img),
+            'groups': [group_name(img, g) or f'GRP-{g}' for g in range(GROUPS)]}
 
 
 # ---------------------------------------------------------------- editing
@@ -245,7 +275,7 @@ def band_flag(freq):
 
 
 def mhz(v, what):
-    m = re.fullmatch(r'\s*([0-9]{1,3})(?:\.([0-9]{1,6}))?\s*', str(v))
+    m = re.fullmatch(r'\s*([0-9]{1,4})(?:\.([0-9]{1,6}))?\s*', str(v))
     if not m:
         raise ValueError(f'{what} must be in MHz, such as 438.725.')
     return int(m[1]) * 1_000_000 + int((m[2] or '').ljust(6, '0'))
@@ -262,12 +292,13 @@ def channel_bytes(img, n, s):
     name = str(s.get('name') or '').strip()
     if not re.fullmatch('[ -~]*', name):
         raise ValueError('The name can use only plain letters, digits and punctuation.')
-    if not name and not (old and not old['name']):
+    if not name and not (old and not old['name']) and n < CHANNELS:
         raise ValueError('Give the channel a name.')
+    special = next((g for rg, g in SPECIAL_GROUP.items() if n in rg), None)
     if old:
         f, r = bytearray(img[FLAGS + 4 * n:FLAGS + 4 * n + 4]), bytearray(img[o:o + 40])
     else:
-        f, r = bytearray([0, 0, 0, 0xFF]), bytearray(struct.pack('<II', 0, 0) + bytes([0, 0x01, 0, 8, 8, 0, 0x0C]) +
+        f, r = bytearray([0, 0, special or 0, 0xFF]), bytearray(struct.pack('<II', 0, 0) + bytes([0, 0x01, 0, 8, 8, 0, 0x0C]) +
                                                      b'CQCQCQ\0\0DIRECT\0\0DIRECT\0\0\0')
     rpts = None
     # mode, UR call
@@ -347,24 +378,31 @@ def channel_bytes(img, n, s):
         except ValueError:
             raise ValueError(f'{tone} is not a tone this radio has.') from None
     # group, scan skip
-    g = s.get('group')
-    if g not in (None, ''):
-        f[2] = number(g, 'Group', 0, GROUPS - 1)
-    f[1] = f[1] & 0xFE | bool(s.get('skip'))
+    if special is None:                           # scan limits, priority and call channels keep their own group byte
+        g = s.get('group')
+        if g not in (None, ''):
+            f[2] = number(g, 'Group', 0, GROUPS - 1)
+        f[1] = f[1] & 0xFE | bool(s.get('skip'))
+    else:
+        f[2] = special
     return bytes(f), bytes(r), name.encode().ljust(16, b'\0')
 
 
 def edit(img, n, s):
     """a copy of the codeplug with channel n set from the form s, or deleted (s None)"""
-    n = number(n, 'Channel', 0, CHANNELS - 1)
-    out, o = bytearray(img), RECORDS + n // 6 * 256 + n % 6 * 40
+    n = number(n, 'Channel', 0, ALL - 1)
+    if not editable(n):
+        raise ValueError('The weather channels are set at the factory; the editor leaves them alone.')
+    out, o, na = bytearray(img), RECORDS + n // 6 * 256 + n % 6 * 40, name_addr(n)
     if s is None:
+        if n >= 1131:
+            raise ValueError('A call channel can be changed but not deleted.')
         out[FLAGS + 4 * n:FLAGS + 4 * n + 2] = b'\xff\0'
         out[o:o + 40] = b'\xff' * 40
-        out[NAMES + 16 * n:NAMES + 16 * n + 16] = bytes(16)
+        out[na:na + 16] = bytes(16)
         return bytes(out)
     f, r, name = channel_bytes(img, n, s)
-    out[FLAGS + 4 * n:FLAGS + 4 * n + 4], out[o:o + 40], out[NAMES + 16 * n:NAMES + 16 * n + 16] = f, r, name
+    out[FLAGS + 4 * n:FLAGS + 4 * n + 4], out[o:o + 40], out[na:na + 16] = f, r, name
     c = channel(out, n)                           # what the radio will make of it
     # (an FM channel named DMR..., YSF... receives that mode: c['mode'] is then that one)
     if (c['stock'] if c['rxonly'] else c['mode']) != s['mode'] or c['freq'] != mhz(s['freq'], 'The receive frequency'):
@@ -376,12 +414,12 @@ def edit(img, n, s):
 
 def parts(n):
     """(address, length) of channel n's flags, record and name"""
-    return (FLAGS + 4 * n, 4), (RECORDS + n // 6 * 256 + n % 6 * 40, 40), (NAMES + 16 * n, 16)
+    return (FLAGS + 4 * n, 4), (RECORDS + n // 6 * 256 + n % 6 * 40, 40), (name_addr(n), 16)
 
 
 def changed(a, b):
     """channels that differ between two codeplugs"""
-    return [n for n in range(CHANNELS) if any(a[p:p + k] != b[p:p + k] for p, k in parts(n))]
+    return [n for n in range(ALL) if editable(n) and any(a[p:p + k] != b[p:p + k] for p, k in parts(n))]
 
 
 def copy_channels(src, dst, numbers):
@@ -393,12 +431,660 @@ def copy_channels(src, dst, numbers):
     return bytes(out)
 
 
-def blocks(a, b):
-    """256-byte blocks to write, in a safe order: names and records first, the in-use flags last"""
-    allowed = [range(NAMES, NAMES + 16 * CHANNELS), range(RECORDS, RECORDS + (CHANNELS + 5) // 6 * 256),
-               range(FLAGS, FLAGS + 4 * CHANNELS)]
-    out = [p for r in allowed for p in range(r.start, r.stop, 256) if a[p:p + 256] != b[p:p + 256]]
-    rest = [p for p in range(0, IMAGE_SIZE, 256) if a[p:p + 256] != b[p:p + 256] and p not in out]
-    if rest or changed(a, b) == [] and out:
-        raise ValueError('This codeplug has changes outside the memory channels, which the editor does not write.')
+# ---------------------------------------------------------------- group names
+
+def group_name(img, g):
+    return text(img[GROUP_NAMES + 16 * g:GROUP_NAMES + 16 * g + 16])
+
+
+def set_group(img, g, name):
+    """a copy with group g renamed. Empty = the radio's default name, GRP-n (firmware setter 0xC006076C)"""
+    g = number(g, 'Group', 0, GROUPS - 1)
+    name = str(name or '').strip() or f'GRP-{g}'
+    if not re.fullmatch('[ -~]{1,16}', name):
+        raise ValueError('A group name is up to 16 plain letters, digits and punctuation.')
+    out = bytearray(img)
+    out[GROUP_NAMES + 16 * g:GROUP_NAMES + 16 * g + 16] = name.encode().ljust(16, b'\0')
+    return bytes(out)
+
+
+# ---------------------------------------------------------------- lists: DTMF, EchoLink, D-STAR texts, APRS phrases ...
+# Lengths and characters are the firmware's own text editor's (descriptor table 0xC0060240, DTMF digit sets
+# 0xC0148F90); addresses research/codeplug_map.md.
+
+UPPER = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+CS = {
+    'text': ''.join(map(chr, range(0x20, 0x7F))),
+    'latin': ''.join(map(chr, list(range(0x20, 0x7F)) + list(range(0xA0, 0x100)))),   # the radio's font has Latin-1
+    'msg': UPPER + 'abcdefghijklmnopqrstuvwxyz !"#$%&\'()*+,-./:;<=>?@[\\]^_`}',
+    'dstar': UPPER + '/ ',
+    'echo': UPPER + '-/@ ',
+    'dtmf': '0123456789ABCD*# ',
+    'node': '0123456789ABCD*#',
+}
+CS_TEXT = {'text': 'letters, digits, spaces and punctuation', 'latin': 'letters (also accented), digits, spaces and punctuation', 'msg': 'letters, digits, spaces and most punctuation',
+           'dstar': 'capital letters, digits, / and spaces', 'echo': 'capital letters, digits, -, /, @ and spaces',
+           'dtmf': '0-9, A-D, * and #, and spaces for pauses', 'node': '0-9, A-D, * and #'}
+CALL_CHANNELS = ['144 MHz FM', '144 MHz DV', '220 MHz FM', '220 MHz DV', '430 MHz FM', '430 MHz DV']
+STATUS = [0x1230, 0x1260, 0x1290, 0x12C0, 0x1300]
+
+
+def F(key, label, addr, size, cs='text', maxlen=None, kind='text'):
+    return {'key': key, 'label': label, 'addr': addr, 'size': size, 'cs': cs, 'max': maxlen or size, 'kind': kind}
+
+
+LISTS = {
+    'dtmf': {'title': 'DTMF memories', 'tab': 'DTMF', 'count': 10, 'row': lambda i: str(i),
+             'fields': [F('name', 'Name', lambda i: 0x100 + 16 * i, 16), F('code', 'Code', lambda i: 0x40 + 16 * i, 16, 'dtmf')]},
+    'echolink': {'title': 'EchoLink memories', 'tab': 'DTMF', 'count': 10, 'row': lambda i: f'EL{i}',
+                 'fields': [F('name', 'Name', lambda i: 0x250 + 8 * i, 8, 'echo'), F('code', 'Node', lambda i: 0x200 + 8 * i, 8, 'node')]},
+    'mycall': {'title': 'MY callsign: your own callsign', 'tab': 'D-STAR', 'count': 6, 'row': lambda i: str(i + 1), 'pick': (0x2B0, 0),
+               'fields': [F('call', 'Callsign', lambda i: 0x2B1 + 12 * i, 8, 'dstar'), F('ext', 'Extension', lambda i: 0x2B9 + 12 * i, 4)]},
+    'txmsg': {'title': 'TX message', 'tab': 'D-STAR', 'count': 5, 'row': lambda i: str(i + 1), 'pick': (0x1A60, 1),
+              'fields': [F('text', 'Message', lambda i: 0x1A61 + 20 * i, 20)]},
+    'phrases': {'title': 'APRS user phrases', 'tab': 'APRS', 'count': 20, 'row': lambda i: str(i + 1),
+                'fields': [F('text', 'Phrase', lambda i: 0x1500 + 32 * i, 32, 'msg')]},
+    'status': {'title': 'APRS status texts', 'tab': 'APRS', 'count': 5, 'row': lambda i: str(i + 1),
+               'fields': [F('text', 'Status text', lambda i: STATUS[i], 42)]},
+    'fm': {'title': 'FM radio memories', 'tab': 'FM radio', 'count': 10, 'row': lambda i: str(i),
+           'fields': [F('freq', 'MHz', lambda i: 0x4CD00 + 24 * i, 4, kind='fm'), F('name', 'Name', lambda i: 0x4CD05 + 24 * i, 16)]},
+}
+
+
+def list_locked(img, sec, i, key):
+    """bytes the radio keeps for something else: DTMF memory 0's code (0x40) holds stray system bytes on some radios,
+    which the radio itself shows as symbols. Codes and names are stored as plain characters (table 0xC0052B94:
+    {code, name}; the name setter 0xC0052B60 writes the second address)."""
+    if sec == 'dtmf' and key == 'code' and i == 0:
+        raw = re.split(rb'\x00', img[0x40:0x50], maxsplit=1)[0]
+        return any(not 0x20 <= c < 0x7F for c in raw)
+    return False
+
+
+def list_value(img, sec, i, f):
+    a = f['addr'](i)
+    if f['kind'] == 'fm':
+        v = struct.unpack('<I', img[a:a + 4])[0]
+        return '' if v == 0xFFFFFFFF else f'{v / 1e6:.2f}'.rstrip('0').rstrip('.') if v % 10000 == 0 else f'{v / 1e6:.3f}'
+    if list_locked(img, sec, i, f['key']):
+        return ''
+    return text(img[a:a + f['size']])
+
+
+def lists(img):
+    out = {}
+    for sec, d in LISTS.items():
+        rows = [{'i': i, 'row': d['row'](i), **{f['key']: list_value(img, sec, i, f) for f in d['fields']},
+                 'locked': [f['key'] for f in d['fields'] if list_locked(img, sec, i, f['key'])]} for i in range(d['count'])]
+        out[sec] = {'title': d['title'], 'tab': d['tab'], 'rows': rows,
+                    'fields': [{'key': f['key'], 'label': f['label'], 'max': f['max'], 'kind': f['kind'],
+                                'chars': CS_TEXT.get(f['cs'], '')} for f in d['fields']]}
+        if 'pick' in d:
+            a, first = d['pick']
+            out[sec]['pick'] = img[a] - first if first <= img[a] < first + d['count'] else None
+            out[sec]['off'] = first == 1                    # selector 0 = none
     return out
+
+
+def set_list(img, sec, i, key, value):
+    """a copy with one field of one list entry set; key 'pick' chooses the entry in use (value None = none)"""
+    if sec not in LISTS:
+        raise ValueError('Unknown list.')
+    d = LISTS[sec]
+    out = bytearray(img)
+    if key == 'pick':
+        a, first = d['pick']
+        if value is None and first == 1:
+            out[a] = 0
+        else:
+            out[a] = first + number(value, 'Entry', 0, d['count'] - 1)
+        return bytes(out)
+    i = number(i, 'Entry', 0, d['count'] - 1)
+    f = next((f for f in d['fields'] if f['key'] == key), None)
+    if not f:
+        raise ValueError('Unknown field.')
+    a = f['addr'](i)
+    v = str(value or '')
+    if f['kind'] == 'fm':
+        if not v.strip():                                 # cleared as the radio does (0xC001E890)
+            fn = next(x for x in d['fields'] if x['key'] == 'name')['addr'](i)
+            out[a:a + 5] = b'\xff\xff\xff\xff\x00'
+            out[fn:fn + 16] = bytes(16)
+            return bytes(out)
+        hz = mhz(v, 'The frequency')
+        if not 76_000_000 <= hz <= 108_000_000 or hz % 50_000:
+            raise ValueError('An FM radio frequency is from 76 to 108 MHz, on a 50 kHz step, such as 101.1.')
+        out[a:a + 5] = struct.pack('<I', hz) + b'\0'
+        return bytes(out)
+    if list_locked(img, sec, i, key):
+        raise ValueError('The radio keeps other data in this slot, so the editor leaves it alone.')
+    if f['cs'] in ('dstar', 'node', 'dtmf', 'echo'):
+        v = v.upper()
+    v = v.rstrip()
+    if len(v) > f['max']:
+        raise ValueError(f'{f["label"]} is up to {f["max"]} characters.')
+    bad = sorted(set(c for c in v if c not in CS[f['cs']]))
+    if bad:
+        raise ValueError(f'{f["label"]} can use {CS_TEXT[f["cs"]]}, not {"".join(bad)!r}.')
+    out[a:a + f['size']] = v.encode().ljust(f['size'], b'\0')
+    if sec == 'fm' and key == 'name' and struct.unpack('<I', img[d['fields'][0]['addr'](i):][:4])[0] == 0xFFFFFFFF and v:
+        raise ValueError('Give the memory a frequency first.')
+    return bytes(out)
+
+
+def list_areas():
+    out = []
+    for sec, d in LISTS.items():
+        for i in range(d['count']):
+            for f in d['fields']:
+                a = f['addr'](i)
+                out.append((a, a + (5 if f['kind'] == 'fm' else f['size']), False))
+        if 'pick' in d:
+            out.append((d['pick'][0], d['pick'][0] + 1, False))
+    return out
+
+
+# ---------------------------------------------------------------- menu settings (editor/menu.json, made by make_menu.py)
+
+import json as _json
+import os as _os
+
+MENU = _json.load(open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'menu.json')))
+MENU_BY_ID = {m['id']: m for m in MENU}
+CS.update({'call': UPPER + '-', 'callstar': UPPER + '-*', 'calls': UPPER + '-,', 'callsstar': UPPER + '-,*',
+           'upper': UPPER, 'digits': '0123456789'})
+CS_TEXT.update({'call': 'capital letters, digits and -', 'callstar': 'capital letters, digits, - and *',
+                'calls': 'capital letters, digits, - and commas', 'callsstar': 'capital letters, digits, -, * and commas',
+                'upper': 'capital letters and digits', 'digits': 'digits'})
+VFO_BANDS = [(136, 174), (216, 260), (410, 470)]          # the K model's factory limits, whole MHz
+TRIM = ['Auto'] + [f'{-1000 + 50 * n:+d} Hz'.replace('+0 Hz', '0 Hz') for n in range(41)]
+HOTSPOT = ['DMR Duplex', 'DMR Simplex', 'MMDVM Terminal', 'MMDVM Hotspot']
+HS_BITS = [0x00, 0x80, 0x40, 0xC0]
+
+
+def _pair(img, a):
+    return pair(img, a)
+
+
+def _put_pair(out, a, v):
+    out[a:a + 8] = struct.pack('<II', v & 0xFFFFFFFF, ~v & 0xFFFFFFFF)
+
+
+def _trim(img):
+    sel, nsel, learned = struct.unpack('<BBh', img[0x10EC:0x10F0])
+    if sel ^ nsel != 0xFF or sel & 63 >= 42:
+        return 0, 0x7FFF
+    return sel, learned
+
+
+def menu_value(img, m):
+    """the value the form shows: int, list of ints (flags), str or [lo, hi]"""
+    t, a = m['type'], m.get('addr')
+    if t == 'choice':
+        v = img[a] & m['mask']
+        return v if v in dict(m['options']) or 'fallback' not in m else m['fallback']
+    if t == 'flags':
+        return [b for b, _ in m['options'] if img[a] >> b & 1]
+    if t == 'number':
+        v = (img[a] if m['size'] == 1 else struct.unpack('<H', img[a:a + 2])[0]) + m['off']
+        return m['fallback'] if v > m['max'] and 'fallback' in m else v
+    if t == 'text':
+        return text(img[a:a + m['size']])
+    if t == 'aprscall':
+        return text(img[0x1200:0x1206]) + text(img[0x1206:0x1209])
+    if t == 'vfo':
+        lo, hi = struct.unpack('<II', img[a:a + 8])
+        return [lo // 1_000_000, hi // 1_000_000 - 1]
+    ric, ids, nx = pair(img, 0x10E4) or 0, pair(img, 0x10F0), pair(img, 0x10F8) or 0
+    sel, learned = _trim(img)
+    return {'992': (ric >> 24 & 15) ^ 1, '993': str(ids) if ids and 1 <= ids <= 16777215 else '',
+            '994': str(nx & 0xFFFF) if nx & 0xFFFF else '', '995': str(ric & 0x1FFFFF) if ric & 0x1FFFFF else '',
+            '996': sel & 63, '997': HS_BITS.index(sel & 0xC0),
+            '998': f'{nx >> 16 & 0xFFF:03X}' if nx >> 16 & 0x8000 else 'Auto'}[m['id']]
+
+
+def menu_text(img, m):
+    """what the radio shows for it"""
+    v, t = menu_value(img, m), m['type']
+    if t == 'choice' or m['id'] in ('992', '996', '997'):
+        opts = dict(m['options']) if t == 'choice' else \
+            {'992': {i: str(i) for i in range(16)}, '996': dict(enumerate(TRIM)), '997': dict(enumerate(HOTSPOT))}[m['id']]
+        return opts.get(v, f'stored {v}')
+    if t == 'flags':
+        return ', '.join(x for b, x in m['options'] if b in v) or 'None'
+    if t == 'number':
+        return m.get('display', {}).get(str(v), str(v))
+    if t == 'vfo':
+        return f'{v[0]} - {v[1]} MHz'
+    return v or ('Not set' if t == 'od74' else '')
+
+
+def menu_ranges(m):
+    t, a = m['type'], m.get('addr')
+    if t == 'aprscall':
+        return [(0x1200, 0x1209)]
+    if t == 'od74':
+        return [(0x10EC, 0x10EE)] if m['id'] in ('996', '997') else [(a, a + 8)]
+    return [(a, a + m['size'])]
+
+
+def set_menu(img, sid, value):
+    """a copy with the menu setting sid set from the form's value"""
+    m = MENU_BY_ID.get(str(sid))
+    if not m:
+        raise ValueError('Unknown setting.')
+    out, t, a, what = bytearray(img), m['type'], m.get('addr'), f'{m["menu"]} {m["label"]}'
+    if t == 'choice':
+        v = number(value, what, 0, 255)
+        if v not in dict(m['options']):
+            raise ValueError(f'{what}: not one of its choices.')
+        out[a] = out[a] & ~m['mask'] & 0xFF | v
+    elif t == 'flags':
+        bits = {number(b, what, 0, 7) for b in (value or [])}
+        if not bits <= {b for b, _ in m['options']}:
+            raise ValueError(f'{what}: not one of its choices.')
+        mask = sum(1 << b for b, _ in m['options'])
+        out[a] = out[a] & ~mask & 0xFF | sum(1 << b for b in bits)
+    elif t == 'number':
+        v = number(value, what, m['min'], m['max'])
+        if (v - m['min']) % m['step']:
+            raise ValueError(f'{what} goes in steps of {m["step"]}.')
+        raw = v - m['off']
+        out[a:a + m['size']] = raw.to_bytes(m['size'], 'little')
+    elif t in ('text', 'aprscall'):
+        v = str(value or '').rstrip()
+        if t == 'aprscall' or CS.get(m['cs'], '').upper() == CS.get(m['cs'], ''):
+            v = v.upper()
+        if len(v) > m['max']:
+            raise ValueError(f'{what} is up to {m["max"]} characters.')
+        bad = sorted(set(c for c in v if c not in CS[m['cs']]))
+        if bad:
+            raise ValueError(f'{what} can use {CS_TEXT[m["cs"]]}, not {"".join(bad)!r}.')
+        if t == 'aprscall':                             # as the radio's setter: callsign + "-SSID" text
+            call, dash, ssid = v.partition('-')
+            if not re.fullmatch('[A-Z0-9]{1,6}', call) or dash and not re.fullmatch('[0-9]{1,2}', ssid) or \
+                    dash and int(ssid) > 15:
+                raise ValueError('APRS My Callsign is a callsign of up to 6 characters, with -1 to -15 if you use an SSID.')
+            out[0x1200:0x1206] = call.encode().ljust(6, b'\0')
+            out[0x1206:0x1209] = (dash + ssid).encode().ljust(3, b'\0') if ssid and int(ssid) else bytes(3)
+        else:
+            if m['id'] == '598' and not v:
+                v = 'TEMP'                              # as on the radio (digi.c dgtalias_set)
+            out[a:a + m['size']] = v.encode().ljust(m['size'], b'\0')
+    elif t == 'vfo':
+        lo, hi = (number(x, what, 1, 999) for x in value)
+        band = VFO_BANDS[int(m['id'][-1], 36) - 10]
+        if not band[0] <= lo <= hi < band[1]:
+            raise ValueError(f'{m["label"]}: from {band[0]} to {band[1] - 1} MHz, lower first.')
+        out[a:a + 8] = struct.pack('<II', lo * 1_000_000, (hi + 1) * 1_000_000)
+    else:                                               # OpenD74, as dmr/arm/menu.c and trim.c do it
+        sid = m['id']
+        ric, nx = pair(img, 0x10E4) or 0, pair(img, 0x10F8) or 0
+        if sid == '992':
+            _put_pair(out, 0x10E4, ric & 0x1FFFFF | (number(value, what, 0, 15) ^ 1) << 24)
+        elif sid == '995':
+            v = number(value, what, 1, 2097151) if str(value).strip() else 0
+            _put_pair(out, 0x10E4, ric & 0x0F000000 | v)
+        elif sid == '993':
+            if str(value).strip():
+                _put_pair(out, 0x10F0, number(value, what, 1, 16777215))
+            else:
+                out[0x10F0:0x10F8] = b'\xff' * 8
+        elif sid == '994':
+            v = number(value, what, 1, 65535) if str(value).strip() else 0
+            _put_pair(out, 0x10F8, nx & 0xFFFF0000 | v)
+        elif sid == '998':
+            v = str(value or '').strip().upper()
+            if v in ('', 'AUTO'):
+                w = (nx >> 16) & 0xFFF if not nx >> 16 & 0x8000 else 0
+            elif re.fullmatch('[0-9A-F]{1,3}', v):
+                w = 0x8000 | int(v, 16)
+            else:
+                raise ValueError('P25 NAC is Auto or 1 to 3 hex digits, 000 to FFF.')
+            _put_pair(out, 0x10F8, nx & 0xFFFF | w << 16)
+        else:
+            sel, learned = _trim(img)
+            if sid == '996':
+                sel = sel & 0xC0 | number(value, what, 0, 41)
+            else:
+                sel = sel & 0x3F | HS_BITS[number(value, what, 0, 3)]
+            out[0x10EC:0x10F0] = struct.pack('<BBh', sel, sel ^ 0xFF, learned)
+    return bytes(out)
+
+
+def menu(img):
+    return [{'id': m['id'], 'value': menu_value(img, m), 'text': menu_text(img, m)} for m in MENU]
+
+
+def menu_areas():
+    return [(a, b, False) for m in MENU for a, b in menu_ranges(m)] + [(0x10EE, 0x10F0, False)]
+
+
+# ---------------------------------------------------------------- D-STAR repeater list and callsign list
+# Both are doubly linked lists in display order (research/codeplug_map.md 1-3). The radio rebuilds them at power-on and
+# shows an empty repeater list, or ERASES the whole callsign list, if a link is out of range or the chain loops; check()
+# runs before every write. Edits keep entries in their slots, as the radio's own add / delete / move do.
+
+RPT, RPT_N, RPT_HT = 0x2A000, 1500, 0x493F0
+CSL, CSL_N, CSL_HT = 0x25000, 300, 0x493F4
+RPT_NAMES = {'continent': (0x4A000, 6), 'country': (0x4A100, 150), 'area': (0x4AB00, 300)}
+RPT_FREE = bytes(0x30) + b'\xff' * 8 + bytes(8) + b'\xfb' + b'\xff' * 9 + b'\x00\xf0' + b'\xff' * 4
+CSL_FREE = bytes(0x3B) + b'\xff' * 5
+
+
+def rpt_addr(i):
+    return RPT + i // 3 * 0x100 + i % 3 * 0x50
+
+
+def csl_addr(i):
+    return CSL + 0x40 * i
+
+
+KINDS = {'rpt': (rpt_addr, RPT_N, 0x50, RPT_HT, lambda r: not r[0x4B] & 0x10, RPT_FREE),
+         'csl': (csl_addr, CSL_N, 0x40, CSL_HT, lambda r: r[0x3B] == 0, CSL_FREE)}
+
+
+def chain(img, kind):
+    """the entries in display order; raises ValueError if the radio would reject the list"""
+    addr, n, size, ht, used, _ = KINDS[kind]
+    head, tail = struct.unpack('<HH', img[ht:ht + 4])
+    want = {i for i in range(n) if used(img[addr(i):addr(i) + size])}
+    order, i, prev = [], head, 0xFFFF
+    what = 'repeater list' if kind == 'rpt' else 'callsign list'
+    while i != 0xFFFF:
+        if i >= n or len(order) >= n or i in order:
+            raise ValueError(f'The {what} links are broken at entry {i}.')
+        r = img[addr(i):addr(i) + size]
+        p, nx = struct.unpack('<HH', r[size - 4:size])
+        if p != prev or i not in want:
+            raise ValueError(f'The {what} links are broken at entry {i}.')
+        order.append(i)
+        prev, i = i, nx
+    if set(order) != want or (order and tail != order[-1]) or (not order and tail != 0xFFFF):
+        raise ValueError(f'The {what} has entries that are not linked in.')
+    return order
+
+
+def check(img):
+    for k in KINDS:
+        chain(img, k)
+    calls = [text(img[csl_addr(i) + 0x10:csl_addr(i) + 0x18]) for i in chain(img, 'csl')]
+    if len(set(calls)) != len(calls):
+        raise ValueError('Two callsign list entries have the same callsign; the radio does not allow that.')
+
+
+def _relink(out, kind, order):
+    addr, n, size, ht, _, _ = KINDS[kind]
+    for k, i in enumerate(order):
+        a = addr(i) + size - 4
+        out[a:a + 4] = struct.pack('<HH', order[k - 1] if k else 0xFFFF, order[k + 1] if k + 1 < len(order) else 0xFFFF)
+    out[ht:ht + 4] = struct.pack('<HH', order[0], order[-1]) if order else b'\xff' * 4
+
+
+def _latlon(deg, mins, frac, neg, pos_c, neg_c):
+    return f'{deg} {mins:02d}.{frac:04d} {neg_c if neg else pos_c}'
+
+
+def repeater(img, i):
+    a = rpt_addr(i)
+    r = img[a:a + 0x50]
+    freq, offs = struct.unpack('<II', r[0x30:0x38])
+    acc = r[0x41]
+    return {'i': i, 'name': text(r[0:16]), 'sub': text(r[16:32]), 'call': text(r[32:40]), 'gw': text(r[40:48]),
+            'freq': freq, 'offset': offs, 'duplex': r[0x43] if r[0x43] < 3 else 0,
+            'acc': acc if acc < 3 else 0,
+            'lat': _latlon(r[0x38], r[0x39], struct.unpack('<H', r[0x3A:0x3C])[0], r[0x40] & 4, 'N', 'S') if acc in (1, 2) else '',
+            'lon': _latlon(r[0x3C], r[0x3D], struct.unpack('<H', r[0x3E:0x40])[0], r[0x40] & 8, 'E', 'W') if acc in (1, 2) else '',
+            'utc': r[0x42] - 0x38 if r[0x42] <= 0x70 else 0, 'continent': r[0x46], 'country': r[0x47],
+            'area': struct.unpack('<H', r[0x48:0x4A])[0], 'skip': bool(r[0x4B] & 1)}
+
+
+def callsign(img, i):
+    a = csl_addr(i)
+    return {'i': i, 'name': text(img[a:a + 16]), 'call': text(img[a + 16:a + 24]), 'comment': text(img[a + 24:a + 56])}
+
+
+def rpt_names(img):
+    return {k: [text(img[a + 16 * j:a + 16 * j + 16]) for j in range(n)] for k, (a, n) in RPT_NAMES.items()}
+
+
+def dstar_lists(img):
+    try:
+        r = [repeater(img, i) for i in chain(img, 'rpt')]
+        rerr = ''
+    except ValueError as e:
+        r, rerr = [], str(e)
+    try:
+        c = [callsign(img, i) for i in chain(img, 'csl')]
+        cerr = ''
+    except ValueError as e:
+        c, cerr = [], str(e)
+    return {'repeaters': r, 'rpt_error': rerr, 'rpt_names': rpt_names(img), 'callsigns': c, 'csl_error': cerr}
+
+
+def _str(v, what, n, cs, upper=False, need=False):
+    v = str(v or '').rstrip()
+    if upper:
+        v = v.upper()
+    if len(v) > n:
+        raise ValueError(f'{what} is up to {n} characters.')
+    bad = sorted(set(c for c in v if c not in CS[cs]))
+    if bad:
+        raise ValueError(f'{what} can use {CS_TEXT[cs]}, not {"".join(bad)!r}.')
+    if need and not v.strip():
+        raise ValueError(f'Give the {what.lower()}.')
+    return v
+
+
+def _pos(v, what, top):
+    """'40 26.7670 N' (degrees, minutes with 4 decimals, hemisphere) or decimal degrees '-40.4461'"""
+    v = str(v or '').strip().upper()
+    m = re.fullmatch(r'(\d{1,3})\s+(\d{1,2})(?:\.(\d{1,4}))?\s*([NSEW])', v)
+    if m:
+        deg, mins, frac, h = int(m[1]), int(m[2]), int((m[3] or '').ljust(4, '0')), m[4]
+        neg = h in 'SW'
+    else:
+        m = re.fullmatch(r'(-?)(\d{1,3}(?:\.\d+)?)', v)
+        if not m:
+            raise ValueError(f'{what}: write it as degrees and minutes with N/S/E/W, such as 40 26.7670 N, or as decimal degrees.')
+        x, neg = float(m[2]), bool(m[1])
+        deg, mins = int(x), int((x - int(x)) * 60)
+        frac = round(((x - int(x)) * 60 - mins) * 10000)
+        if frac == 10000:
+            mins, frac = mins + 1, 0
+        if mins == 60:
+            deg, mins = deg + 1, 0
+    if deg > top or mins > 59 or deg == top and (mins or frac):
+        raise ValueError(f'{what} is out of range.')
+    return deg, mins, frac, neg
+
+
+def set_repeater(img, i, s):
+    """a copy with repeater entry i set from the form s (i None: a new entry at the end of the list)"""
+    out = bytearray(img)
+    order = chain(img, 'rpt')
+    if i is None:
+        free = [j for j in range(RPT_N) if j not in set(order)]
+        if not free:
+            raise ValueError('The repeater list is full (1500).')
+        i, new = free[0], True
+    else:
+        i = number(i, 'Entry', 0, RPT_N - 1)
+        if i not in order:
+            raise ValueError('That repeater is not in the list.')
+        new = False
+    a = rpt_addr(i)
+    r = bytearray(img[a:a + 0x50]) if not new else bytearray(RPT_FREE)
+    old = repeater(img, i) if not new else {}
+    names = rpt_names(img)
+    same = lambda k: not new and str(s.get(k, '')).strip() == str(old.get(k, '')).strip()     # keep its bytes
+    if not same('name'):
+        r[0:16] = _str(s.get('name'), 'Name', 16, 'latin').encode('latin1').ljust(16, b'\0')
+    if not same('sub'):
+        r[16:32] = _str(s.get('sub'), 'Sub name', 16, 'latin').encode('latin1').ljust(16, b'\0')
+    if not same('call'):
+        r[32:40] = _str(s.get('call'), 'Repeater callsign', 8, 'dstar', True, True).ljust(8).encode()
+    if not same('gw'):
+        r[40:48] = _str(s.get('gw'), 'Gateway', 8, 'dstar', True).ljust(8).encode()
+    freq = mhz(s.get('freq'), 'The frequency')
+    duplex = number(s.get('duplex', 0), 'Duplex', 0, 2)
+    offs = mhz(s.get('offset') or 0, 'The offset') if duplex else 0
+    if new or (freq, duplex, offs) != (old['freq'], old['duplex'], old['offset'] if old['duplex'] else 0):
+        if not 100_000 <= freq < 1_300_000_000:
+            raise ValueError('The frequency must be from 0.1 to 1300 MHz.')
+        if duplex and not 0 < offs < 1_000_000_000:
+            raise ValueError('Give the offset in MHz.')
+        r[0x30:0x38] = struct.pack('<II', freq, offs)
+        r[0x43] = duplex
+    acc = number(s.get('acc', 0), 'Position accuracy', 0, 2)
+    if same('acc') and same('lat') and same('lon'):
+        pass
+    elif acc:
+        r[0x41] = acc
+        la, lo = _pos(s.get('lat'), 'Latitude', 90), _pos(s.get('lon'), 'Longitude', 180)
+        r[0x38:0x40] = bytes([la[0], la[1]]) + struct.pack('<H', la[2]) + bytes([lo[0], lo[1]]) + struct.pack('<H', lo[2])
+        r[0x40] = 0xF3 | (4 if la[3] else 0) | (8 if lo[3] else 0)
+    else:
+        r[0x41] = 0
+        r[0x38:0x40] = b'\xff' + bytes(7)
+        r[0x40] &= 0xF3
+    if not same('utc'):
+        r[0x42] = 0x38 + number(s.get('utc', 0), 'UTC offset', -56, 56)
+    for k, top in (('continent', 6), ('country', 150), ('area', 300)):
+        if same(k):
+            continue
+        v = number(s.get(k), k.capitalize(), 0, top - 1)
+        if not names[k][v]:
+            raise ValueError(f'{k.capitalize()} {v} has no name in the repeater groups. Choose a named one.')
+        if k == 'area':
+            r[0x48:0x4A] = struct.pack('<H', v)
+        else:
+            r[0x46 if k == 'continent' else 0x47] = v
+    if new:
+        r[0x4B] = 0xEE
+    r[0x4B] = r[0x4B] & ~0x11 & 0xFF | bool(s.get('skip'))
+    if new:
+        r[0x44:0x46], r[0x4A] = b'\xff\xff', 0
+    out[a:a + 0x50] = r
+    if new:
+        order = order + [i]
+        _relink(out, 'rpt', order)
+    return bytes(out)
+
+
+def set_callsign(img, i, s):
+    out = bytearray(img)
+    order = chain(img, 'csl')
+    if i is None:
+        free = [j for j in range(CSL_N) if j not in set(order)]
+        if not free:
+            raise ValueError('The callsign list is full (300).')
+        i, new = free[0], True
+    else:
+        i = number(i, 'Entry', 0, CSL_N - 1)
+        if i not in order:
+            raise ValueError('That callsign is not in the list.')
+        new = False
+    a = csl_addr(i)
+    r = bytearray(img[a:a + 0x40]) if not new else bytearray(CSL_FREE)
+    call = _str(s.get('call'), 'Callsign', 8, 'dstar', True, True)
+    if any(callsign(img, j)['call'] == call.rstrip() for j in order if j != i):
+        raise ValueError(f'{call} is already in the callsign list.')
+    old = callsign(img, i) if not new else {}
+    for k, o, n, what in (('name', 0, 16, 'Name'), ('comment', 24, 32, 'Comment')):
+        if new or str(s.get(k, '')).rstrip() != old[k]:
+            r[o:o + n] = _str(s.get(k), what, n, 'latin').encode('latin1').ljust(n, b'\0')
+    if new or call.rstrip() != old['call']:
+        r[16:24] = call.ljust(8).encode()
+    if new:
+        r[0x38:0x3B], r[0x3B] = b'\xff' * 3, 0
+    out[a:a + 0x40] = r
+    if new:
+        _relink(out, 'csl', order + [i])
+    return bytes(out)
+
+
+def list_delete(img, kind, i):
+    addr, n, size, _, _, free = KINDS[kind]
+    order = chain(img, kind)
+    i = number(i, 'Entry', 0, n - 1)
+    if i not in order:
+        raise ValueError('That entry is not in the list.')
+    out = bytearray(img)
+    out[addr(i):addr(i) + size] = free
+    _relink(out, kind, [j for j in order if j != i])
+    return bytes(out)
+
+
+def list_move(img, kind, i, step):
+    """move entry i up (-1) or down (+1) in the display order"""
+    order, i = chain(img, kind), number(i, 'Entry', 0, KINDS[kind][1] - 1)
+    if i not in order:
+        raise ValueError('That entry is not in the list.')
+    k = order.index(i)
+    j = k + (1 if step > 0 else -1)
+    if not 0 <= j < len(order):
+        return img
+    order[k], order[j] = order[j], order[k]
+    out = bytearray(img)
+    _relink(out, kind, order)
+    return bytes(out)
+
+
+def set_rpt_name(img, kind, j, name):
+    a, n = RPT_NAMES[kind]
+    j = number(j, 'Entry', 0, n - 1)
+    v = _str(name, 'Name', 16, 'latin')
+    if not v and any(r[kind] == j for r in dstar_lists(img)['repeaters']):
+        raise ValueError('Repeaters use this name, so it cannot be empty.')
+    out = bytearray(img)
+    out[a + 16 * j:a + 16 * j + 16] = v.encode('latin1').ljust(16, b'\0')
+    return bytes(out)
+
+
+# ---------------------------------------------------------------- what may be written
+
+# (start, end, strict). Strict blocks hold only codeplug data: the radio must still hold exactly what was read.
+# Other blocks also hold values the radio changes by itself (current frequency, menu position ...): only the bytes
+# that were edited are written, and only if the radio still holds their old value.
+CHANNEL_AREAS = [(NAMES, NAMES + 16 * 1101, True), (RECORDS, RECORDS + (ALL + 5) // 6 * 256, True),
+                 (CALL_NAMES, CALL_NAMES + 16 * 6, False)]
+FLAG_AREA = (FLAGS, FLAGS + 4 * ALL, True)
+AREAS = CHANNEL_AREAS + [(GROUP_NAMES, GROUP_NAMES + 16 * GROUPS, False)] + list_areas() + menu_areas() + \
+    [(CSL, CSL + 0x40 * CSL_N, True), (RPT, RPT_HT, True), (0x4A000, 0x4A060, False), (0x4A100, 0x4AA60, False),
+     (0x4AB00, 0x4BDC0, False), FLAG_AREA, (RPT_HT, RPT_HT + 8, True)]      # flags, then the list heads, last
+
+
+def area(addr):
+    return next((x for x in AREAS if x[0] <= addr < x[1]), None)
+
+
+def strict(block):
+    """the 256-byte block holds only data the editor owns"""
+    return all(a and a[2] for a in (area(block), area(block + 255)))
+
+
+def blocks(a, b):
+    """256-byte blocks to write, in a safe order: names, records and settings first, the in-use flags last"""
+    diff = [i for i in range(0, IMAGE_SIZE, 256) if a[i:i + 256] != b[i:i + 256]]
+    outside = [i for i in diff for j in range(256) if a[i + j] != b[i + j] and not area(i + j)]
+    if outside:
+        raise ValueError(f'This codeplug has changes at 0x{outside[0]:05X}, which the editor does not write.')
+    if any(a[x:x + n] != b[x:x + n] for x, n in ((CSL, 0x40 * CSL_N), (RPT, RPT_HT - RPT + 8))):
+        check(b)                                  # never write lists the radio would empty or erase
+    first = {i: next(i + j for j in range(256) if a[i + j] != b[i + j]) for i in diff}
+    last = {i: any(a[x] != b[x] for x in range(RPT_HT, RPT_HT + 8) if i <= x < i + 256) for i in diff}
+    return sorted(diff, key=lambda i: (last[i], AREAS.index(area(first[i])), i))
+
+
+def merge(block, base, new, cur):
+    """what to write into one block: new, if the radio (cur) still holds base where it matters; None = conflict"""
+    if strict(block):
+        return new if cur == base else None
+    out = bytearray(cur)
+    for j in range(256):
+        if base[j] != new[j]:
+            if cur[j] != base[j]:
+                return None
+            out[j] = new[j]
+    return bytes(out)

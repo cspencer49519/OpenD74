@@ -3,6 +3,21 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## Codeplug editor: the whole codeplug (2026-12-18)
+
+The firmware is still V0.07b. This is the editor on your computer (`make editor`).
+
+- **Everything the radio stores, not just channels:** scan limits, the priority and call channels, group names, every
+  menu setting by its menu number, your MY callsigns and TX messages, the D-STAR callsign list and repeater list, DTMF
+  and EchoLink memories, APRS phrases and status texts, and the FM radio memories. See
+  [Codeplug editor](README.md#codeplug-editor).
+- **Safer writes.** Settings share storage with values the radio changes by itself, so the editor writes only the bytes
+  you changed. It checks the repeater and callsign lists before every write, because the radio would empty or erase a
+  list with broken links.
+- Tested on a TH-D74A: one change of each kind written, then read back and checked on the radio's own screens.
+- The settings and memory layout found for it: [research/settings_map.md](research/settings_map.md),
+  [research/codeplug_map.md](research/codeplug_map.md).
+
 ## V0.07b (2026-12-18)
 
 ### Added

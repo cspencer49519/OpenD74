@@ -36,7 +36,7 @@ thead th { position: sticky; top: 0; background: var(--panel); font-size: 13px; 
 tbody tr:hover { background: var(--hover); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .mode { font-weight: 600; } .own .mode { color: var(--accent); }
-.dim { color: var(--dim); } td.note { white-space: normal; min-width: 260px; color: var(--warn); }
+.dim { color: var(--dim); } td input.cell { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; width: 16em; } td.note { white-space: normal; min-width: 260px; color: var(--warn); }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 0; max-width: 760px; margin: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 dt, dd { margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--line); } dt { color: var(--dim); } dd { font-variant-numeric: tabular-nums; }
 dl > :nth-last-child(-n+2) { border-bottom: 0; }
@@ -54,6 +54,9 @@ footer { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; } footer s
 td button.ch { border: 0; background: none; padding: 2px 4px; min-height: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; font-variant-numeric: tabular-nums; }
 tbody tr[data-n] { cursor: pointer; } tr.edited td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
 [hidden] { display: none !important; }
+#setl table { table-layout: fixed; } #setl td:first-child { width: 4.5em; } #setl td:nth-child(2) { width: 15em; white-space: normal; } #setl td:nth-child(3) { white-space: normal; } #setl td:last-child { width: 6em; }
+h3 { font-size: 16px; margin: 22px 0 8px; } h3:first-child { margin-top: 0; } .lnote { margin: -4px 0 8px; font-size: 13px; }
+td input.cell.wide { width: 30em; } td input.cell:disabled { opacity: .55; } .lists .wrap { max-height: none; min-height: 0; }
 </style>
 </head>
 <body>
@@ -66,6 +69,7 @@ tbody tr[data-n] { cursor: pointer; } tr.edited td:first-child { box-shadow: ins
   <button id="open">Open file</button><input id="file" type="file" hidden>
   <button id="save" disabled>Save codeplug</button>
   <button id="csv" disabled>Export CSV</button>
+  <label class="tag" id="lshow" hidden><input type="checkbox" id="show"> Show my callsign and IDs</label>
 </header>
 <main>
   <p id="msg" role="alert" hidden></p>
@@ -76,7 +80,7 @@ tbody tr[data-n] { cursor: pointer; } tr.edited td:first-child { box-shadow: ins
     <p class="dim">Nothing on the radio changes until you choose Write to radio.</p>
   </section>
   <div id="data" hidden>
-    <div role="tablist"><button role="tab" id="t-ch" aria-controls="p-ch" aria-selected="true">Channels</button><button role="tab" id="t-set" aria-controls="p-set" aria-selected="false" tabindex="-1">OpenD74 settings</button></div>
+    <div role="tablist"><button role="tab" id="t-ch" aria-controls="p-ch" aria-selected="true">Channels</button><button role="tab" id="t-sc" aria-controls="p-sc" aria-selected="false" tabindex="-1">Scan &amp; call</button><button role="tab" id="t-grp" aria-controls="p-grp" aria-selected="false" tabindex="-1">Groups</button><button role="tab" id="t-dst" aria-controls="p-dst" aria-selected="false" tabindex="-1">My D-STAR</button><button role="tab" id="t-csl" aria-controls="p-csl" aria-selected="false" tabindex="-1">Callsign list</button><button role="tab" id="t-rpt" aria-controls="p-rpt" aria-selected="false" tabindex="-1">Repeater list</button><button role="tab" id="t-aprs" aria-controls="p-aprs" aria-selected="false" tabindex="-1">APRS</button><button role="tab" id="t-dtmf" aria-controls="p-dtmf" aria-selected="false" tabindex="-1">DTMF</button><button role="tab" id="t-fm" aria-controls="p-fm" aria-selected="false" tabindex="-1">FM radio</button><button role="tab" id="t-set" aria-controls="p-set" aria-selected="false" tabindex="-1">Settings</button></div>
     <section id="p-ch" role="tabpanel" aria-labelledby="t-ch">
       <div class="bar">
         <input type="search" id="q" placeholder="Search name, frequency, UR" aria-label="Search channels">
@@ -89,16 +93,56 @@ tbody tr[data-n] { cursor: pointer; } tr.edited td:first-child { box-shadow: ins
         <thead><tr><th class="num">Ch</th><th>Name</th><th class="num">Receive MHz</th><th class="num">Transmit MHz</th><th>Mode</th><th>Calls</th><th>Timeslot</th><th>Color code</th><th>Tone</th><th>Group</th><th>Scan</th><th>Notes</th></tr></thead>
         <tbody id="rows"></tbody></table></div>
     </section>
+    <section id="p-sc" role="tabpanel" aria-labelledby="t-sc" hidden>
+      <p class="dim">Program scan limits (L0/U0 to L49/U49: scan from L to U), the priority channel and the call channels. Choose one to set it. The weather channels are set at the factory and are shown only.</p>
+      <div class="wrap" role="region" aria-label="Scan and call channels"><table>
+        <thead><tr><th>Channel</th><th>Name</th><th class="num">Receive MHz</th><th>Mode</th><th></th></tr></thead>
+        <tbody id="srows"></tbody></table></div>
+    </section>
+    <section id="p-grp" role="tabpanel" aria-labelledby="t-grp" hidden>
+      <p class="dim">Memory groups 0 to 29. A name is up to 16 characters; an empty name goes back to the radio's GRP-n.</p>
+      <div class="wrap" role="region" aria-label="Group names"><table>
+        <thead><tr><th class="num">Group</th><th>Name</th><th class="num">Channels</th><th></th></tr></thead>
+        <tbody id="grows"></tbody></table></div>
+      <div data-lists="Groups"></div>
+    </section>
+    <section id="p-dst" role="tabpanel" aria-labelledby="t-dst" hidden>
+      <p class="dim">Your own D-STAR callsign and TX message, sent in every call. To store reflectors or other stations to call, use the <b>Callsign list</b> tab.</p>
+      <div data-lists="D-STAR"></div></section>
+    <section id="p-csl" role="tabpanel" aria-labelledby="t-csl" hidden>
+      <div class="lists">
+        <h3>Callsign list</h3>
+        <p class="dim lnote">Stations and reflectors you call (UR calls), picked on the radio from its callsign list, in this order. Each callsign once; up to 300. <span id="cslerr" class="err" hidden></span></p>
+        <div class="wrap"><table><thead><tr><th class="num">#</th><th>Name</th><th>Callsign</th><th>Comment</th><th></th></tr></thead><tbody id="crows"></tbody></table></div>
+        <p><button id="cadd">Add callsign</button> <button id="cundo" hidden>Undo callsign list changes</button></p>
+      </div>
+    </section>
+    <section id="p-rpt" role="tabpanel" aria-labelledby="t-rpt" hidden>
+      <div class="lists">
+        <h3>Repeater list</h3>
+        <p class="dim lnote">The radio's D-STAR repeater list, used in DR mode, in this order; up to 1500. These are not memory channels: a memory channel named after a repeater is edited on the Channels tab. <span id="rpterr" class="err" hidden></span></p>
+        <div class="bar"><input type="search" id="rq" placeholder="Search name, call, frequency, place" aria-label="Search repeaters">
+          <button id="radd">Add repeater</button><button id="rundo" hidden>Undo repeater list changes</button><span id="rcount" class="dim"></span></div>
+        <div class="wrap"><table><thead><tr><th class="num">#</th><th>Name</th><th>Sub name</th><th>Callsign</th><th>Gateway</th><th class="num">MHz</th><th>Duplex</th><th>Area</th><th>Skip</th><th></th></tr></thead><tbody id="rrows"></tbody></table></div>
+        <h3>Repeater groups</h3>
+        <p class="dim lnote">Names the repeater list is grouped by on the radio. <button id="nundo" hidden>Undo name changes</button></p>
+        <div id="rnames" class="grid"></div>
+      </div>
+    </section>
+    <section id="p-aprs" role="tabpanel" aria-labelledby="t-aprs" hidden><div data-lists="APRS"></div></section>
+    <section id="p-dtmf" role="tabpanel" aria-labelledby="t-dtmf" hidden><div data-lists="DTMF"></div></section>
+    <section id="p-fm" role="tabpanel" aria-labelledby="t-fm" hidden><div data-lists="FM radio"></div></section>
     <section id="p-set" role="tabpanel" aria-labelledby="t-set" hidden>
-      <div class="bar"><label><input type="checkbox" id="show"> Show my callsign and IDs</label></div>
-      <dl id="set"></dl>
+      <div class="bar"><input type="search" id="sq" placeholder="Search: a menu number or a word" aria-label="Search settings">
+        <label><input type="checkbox" id="schg"> Changed only</label><span class="dim">Numbers are the radio's menu numbers.</span></div>
+      <div id="setl" class="lists"></div>
     </section>
   </div>
 </main>
 <dialog id="dlg" aria-labelledby="dt"><form id="f" novalidate>
   <h2 id="dt"></h2><p class="err" id="ferr" role="alert" hidden></p>
   <div class="grid">
-    <label>Channel<input name="n" inputmode="numeric" maxlength="3" required></label>
+    <label id="lnum">Channel<input name="n" inputmode="numeric" maxlength="4" required></label>
     <label>Name<input name="name" maxlength="16" autocomplete="off"></label>
     <label>Receive MHz<input name="freq" inputmode="decimal" autocomplete="off" placeholder="438.725"></label>
     <label>Transmit shift<select name="shift"><option value="">None (same frequency)</option><option value="-">Down (−)</option><option value="+">Up (+)</option></select></label>
@@ -115,15 +159,36 @@ tbody tr[data-n] { cursor: pointer; } tr.edited td:first-child { box-shadow: ins
     <label data-m="D-STAR" data-rpt>RPT1 (its callsign and module)<input name="rpt1" maxlength="8" autocomplete="off"></label>
     <label data-m="D-STAR" data-rpt>RPT2 (gateway, usually G)<input name="rpt2" maxlength="8" autocomplete="off"></label>
     <label data-m="FM NFM">Tone<select name="tone"></select></label>
-    <label>Group<select name="group"></select></label>
-    <label class="check"><input type="checkbox" name="skip"> Skip when scanning</label>
+    <label data-mem>Group<select name="group"></select></label>
+    <label class="check" data-mem><input type="checkbox" name="skip"> Skip when scanning</label>
   </div>
   <p class="dim" data-m="DMR">The radio keeps the color code in the name, as <b>CC7</b>. The editor adds it for you.</p>
   <footer><button type="button" id="del">Delete channel</button><button type="button" id="undo">Undo changes</button><span></span><button type="button" id="cancel">Cancel</button><button class="main" type="submit">Save</button></footer>
 </form></dialog>
+<dialog id="rdlg" aria-labelledby="rt"><form id="rf" novalidate>
+  <h2 id="rt"></h2><p class="err" id="rerr" role="alert" hidden></p>
+  <div class="grid">
+    <label>Name<input name="name" maxlength="16" autocomplete="off"></label>
+    <label>Sub name<input name="sub" maxlength="16" autocomplete="off"></label>
+    <label>Callsign with module<input name="call" maxlength="8" autocomplete="off" placeholder="N0CALL B"></label>
+    <label>Gateway<input name="gw" maxlength="8" autocomplete="off" placeholder="N0CALL G"></label>
+    <label>Frequency MHz<input name="freq" inputmode="decimal" autocomplete="off"></label>
+    <label>Duplex<select name="duplex"><option value="0">Off (simplex)</option><option value="1">Minus</option><option value="2">Plus</option></select></label>
+    <label data-dup>Offset MHz<input name="offset" inputmode="decimal" autocomplete="off"></label>
+    <label>Position<select name="acc"><option value="0">Not set</option><option value="1">Approximate</option><option value="2">Exact</option></select></label>
+    <label data-pos>Latitude<input name="lat" autocomplete="off" placeholder="48 10.4630 N"></label>
+    <label data-pos>Longitude<input name="lon" autocomplete="off" placeholder="11 33.2950 E"></label>
+    <label>Time zone<select name="utc"></select></label>
+    <label>Continent<select name="continent"></select></label>
+    <label>Country<select name="country"></select></label>
+    <label>Area<select name="area"></select></label>
+    <label class="check"><input type="checkbox" name="skip"> Skip</label>
+  </div>
+  <footer><button type="button" id="rdel">Delete</button><button type="button" id="rup">Move up</button><button type="button" id="rdown">Move down</button><span></span><button type="button" id="rcancel">Cancel</button><button class="main" type="submit">Save</button></footer>
+</form></dialog>
 <dialog id="wdlg" aria-labelledby="wt"><h2 id="wt">Write to the radio?</h2>
-  <p>These channels will change. Everything else on the radio stays as it is.</p><ul id="wlist"></ul>
-  <p class="dim">The editor saves a backup first and checks every channel after writing. The radio restarts when it is done. Keep the cable connected.</p>
+  <p>These will change. Everything else on the radio stays as it is.</p><ul id="wlist"></ul>
+  <p class="dim">The editor saves a backup first and checks everything after writing. The radio restarts when it is done. Keep the cable connected.</p>
   <footer><button id="wall">Undo all changes</button><span></span><button id="wno" autofocus>Cancel</button><button id="wyes" class="main">Write to radio</button></footer></dialog>
 <script>
 const $ = id => document.getElementById(id);
@@ -136,6 +201,7 @@ async function api(path, opt) {
   let r; try { r = await fetch(path, opt); } catch { throw Error('The editor is not running any more. Start it again and reload this page.'); }
   const j = await r.json(); if (!r.ok) throw Error(j.error); return j;
 }
+const chg = (sec, n) => S.changes.some(x => x.section === sec && x.n === n);
 const post = (p, body) => api(p, { method: 'POST', headers: { 'X-OpenD74': '1' }, body });
 function calls(c) {
   if (c.rxonly) return 'Receive only';
@@ -150,7 +216,7 @@ function rows() {
   const list = S.channels.filter(c => (!m || c.mode === m) && (!g || String(c.group) === g) && (!w || c.warn.length) &&
     (!q || [c.name, mhz(c.freq), c.ur, calls(c), String(c.n).padStart(3, '0')].some(v => v.toLowerCase().includes(q))));
   $('rows').replaceChildren(...list.map(c => {
-    const tr = el('tr', null, (OWN.includes(c.mode) ? 'own' : '') + (S.changes.some(x => x.n === c.n) ? ' edited' : '')); tr.dataset.n = c.n;
+    const tr = el('tr', null, (OWN.includes(c.mode) ? 'own' : '') + (chg('channel', c.n) ? ' edited' : '')); tr.dataset.n = c.n;
     const chb = el('button', String(c.n).padStart(3, '0'), 'ch'); chb.setAttribute('aria-label', `Edit channel ${c.n}, ${c.name}`); const cht = el('td', null, 'num'); cht.append(chb);
     const cc = el('td', c.cc ?? ''); if (c.cc_from === 'menu 992') cc.append(el('span', ' (menu)', 'dim'));
     tr.append(cht, el('td', c.name), el('td', mhz(c.freq), 'num'),
@@ -162,16 +228,167 @@ function rows() {
   $('count').textContent = list.length === S.channels.length ? `${list.length} channels` : `${list.length} of ${S.channels.length} channels`;
 }
 function options(sel, first, items) { const v = sel.value; sel.replaceChildren(new Option(first, ''), ...items.map(([t, x]) => new Option(t, x))); sel.value = items.some(i => i[1] === v) ? v : ''; }
-function settings() {
-  const s = S.settings, hide = !$('show').checked, not = 'Not set';
-  $('set').replaceChildren(...[['My callsign', s.my_call || not, 1], ['DMR ID (993)', s.dmr_id || not, 1], ['DMR color code (992)', s.dmr_cc],
-    ['NXDN ID (994)', s.nxdn_id || not, 1], ['P25 NAC (998)', s.p25_nac], ['Pager RIC (995)', s.pager_ric || 'Not set: shows every page'],
-    ['Digital TX trim (996)', s.tx_trim], ['Hotspot / Terminal (997)', s.hotspot]].flatMap(([k, v, p]) => {
-      const set = p && v !== not, dd = el('dd'), sp = el('span', set && hide ? 'Hidden' : v, set && hide ? 'dim' : ''); dd.append(sp); return [el('dt', k), dd]; }));
+const PRIVATE = ['500', '993', '994'];
+const TRIM = ['Auto', ...Array.from({ length: 41 }, (_, n) => { const v = -1000 + 50 * n; return (v > 0 ? '+' : '') + v + ' Hz'; })];
+const OD74 = { '992': Array.from({ length: 16 }, (_, i) => [i, String(i)]), '996': TRIM.map((t, i) => [i, t]),
+  '997': ['DMR Duplex', 'DMR Simplex', 'MMDVM Terminal', 'MMDVM Hotspot'].map((t, i) => [i, t]) };
+function control(d, v, set) {
+  const sel = opts => { const x = el('select'); opts.forEach(([k, t]) => x.add(new Option(t, k))); x.value = v; if (x.value !== String(v)) { x.add(new Option(`(stored ${v})`, v)); x.value = v; } x.onchange = () => set(Number(x.value)); return x; };
+  if (d.type === 'choice') return sel(d.options);
+  if (d.type === 'od74' && OD74[d.id]) return sel(OD74[d.id]);
+  if (d.type === 'number' && Object.keys(d.display || {}).length) { const o = []; for (let n = d.min; n <= d.max; n += d.step) o.push([n, d.display[n] ?? String(n)]); return sel(o); }
+  if (d.type === 'number') { const x = el('input', null, 'cell'); x.type = 'number'; x.min = d.min; x.max = d.max; x.step = d.step; x.value = v; x.style.width = '8em'; x.onchange = () => set(x.value); return x; }
+  if (d.type === 'flags') { const box = el('span'); d.options.forEach(([b, t]) => { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = v.includes(b); l.style.marginRight = '14px';
+    c.onchange = () => set([...box.querySelectorAll('input')].map((x, i) => x.checked ? d.options[i][0] : null).filter(x => x !== null)); l.append(c, ' ' + t); box.append(l); }); return box; }
+  if (d.type === 'vfo') { const box = el('span'), a = el('input', null, 'cell'), b = el('input', null, 'cell'); [a, b].forEach((x, i) => { x.value = v[i]; x.style.width = '5em'; x.inputMode = 'numeric'; x.onchange = () => set([a.value, b.value]); });
+    box.append(a, ' to ', b, ' MHz'); return box; }
+  const x = el('input', null, 'cell' + ((d.max || 0) > 20 ? ' wide' : '')); x.value = v; x.maxLength = d.max || 8; x.onchange = () => set(x.value);
+  if (d.id === '998') x.placeholder = 'Auto, or 3 hex digits'; if (['993', '994', '995'].includes(d.id)) x.placeholder = 'Not set';
+  return x;
 }
+function settings() {
+  if (!S.menu) return;
+  const q = $('sq').value.trim().toLowerCase(), only = $('schg').checked, hide = !$('show').checked, val = Object.fromEntries(S.menu.map(m => [m.id, m]));
+  const box = $('setl'); box.replaceChildren(); let head = '', tb = null, shown = 0;
+  for (const d of S.menu_defs) {
+    const cur = val[d.id], ch = chg('setting', d.id);
+    if (only && !ch) continue;
+    if (q && !(String(d.menu).startsWith(q) || `${d.label} ${d.group} ${d.sub} ${cur.text}`.toLowerCase().includes(q))) continue;
+    const h = `${d.group}: ${d.sub}`;
+    if (h !== head) { head = h; box.append(el('h3', h)); const t = el('table'); tb = el('tbody'); t.append(tb); const w = el('div', null, 'wrap'); w.append(t); box.append(w); }
+    const tr = el('tr', null, ch ? 'edited' : ''), tc = el('td');
+    const set = async value => { try { await json('/api/setting', { id: d.id, value }); await refresh(); } catch (x) { say(x.message); settings(); } };
+    if (hide && PRIVATE.includes(d.id) && cur.value) tc.append(showButton());
+    else tc.append(control(d, cur.value, set));
+    if (d.conf === 'M' || d.note) tc.append(el('span', ' ' + [d.note, d.conf === 'M' ? 'not fully verified' : ''].filter(Boolean).join('; '), 'dim'));
+    const tu = el('td'), undo = el('button', 'Undo'); undo.hidden = !ch; undo.onclick = async () => { try { await json('/api/revert', { setting: d.id }); await refresh(); } catch (x) { say(x.message); } };
+    tu.append(undo); tr.append(el('td', String(d.menu), 'num dim'), el('td', d.label), tc, tu); tb.append(tr); shown++;
+  }
+  if (!shown) box.append(el('p', only ? 'No settings changed yet.' : 'No settings match.', 'dim'));
+}
+function special() {
+  $('srows').replaceChildren(...S.special.map(c => {
+    const tr = el('tr', null, chg('channel', c.n) ? 'edited' : ''), wx = c.n >= 1101 && c.n < 1131;
+    const b = el('button', wx ? '' : c.empty ? 'Set' : 'Edit'); b.hidden = wx; b.onclick = () => openChannel(c);
+    const tb = el('td'); tb.append(b);
+    tr.append(el('td', c.label), el('td', c.empty ? '' : c.name), el('td', c.empty ? 'Not set' : mhz(c.freq), 'num' + (c.empty ? ' dim' : '')),
+      el('td', c.empty ? '' : c.mode, 'mode'), tb);
+    return tr; }));
+}
+function groups() {
+  $('grows').replaceChildren(...S.groups.map((g, i) => {
+    const tr = el('tr', null, chg('group', i) ? 'edited' : ''), inp = el('input', null, 'cell');
+    inp.value = g; inp.maxLength = 16; inp.setAttribute('aria-label', `Name of group ${i}`);
+    inp.onchange = async () => { try { await json('/api/group', { g: i, name: inp.value }); await refresh(); } catch (x) { say(x.message); inp.value = g; } };
+    const undo = el('button', 'Undo'); undo.hidden = !chg('group', i);
+    undo.onclick = async () => { try { await json('/api/revert', { group: i }); await refresh(); } catch (x) { say(x.message); } };
+    const td = el('td'); td.append(inp); const tu = el('td'); tu.append(undo);
+    tr.append(el('td', String(i), 'num'), td, el('td', String(S.channels.filter(c => c.group === i).length), 'num dim'), tu);
+    return tr; }));
+}
+const listChg = (sec, i) => S.changes.some(x => x.section === 'list' && x.list === sec && x.n === i);
+function showButton() {
+  const b = el('button', 'Show'); b.title = 'Your callsign and IDs are hidden so they don’t end up in screenshots. Show them to edit.';
+  b.onclick = () => { $('show').checked = true; settings(); lists(); }; return b;
+}
+function lists() {
+  const hide = !$('show').checked;
+  document.querySelectorAll('[data-lists]').forEach(box => {
+    box.className = 'lists'; box.replaceChildren();
+    for (const [sec, L] of Object.entries(S.lists)) {
+      if (L.tab !== box.dataset.lists) continue;
+      box.append(el('h3', L.title));
+      const notes = L.fields.filter(f => f.chars).map(f => `${f.label}: up to ${f.max}, ${f.chars}.`);
+      if ('pick' in L) notes.unshift('The radio uses the one marked In use.');
+      box.append(el('p', notes.join(' '), 'dim lnote'));
+      const head = el('tr'); head.append(el('th', '#', 'num'));
+      if ('pick' in L) head.append(el('th', 'In use'));
+      L.fields.forEach(f => head.append(el('th', f.label))); head.append(el('th'));
+      const tb = el('tbody');
+      const pick = async v => { try { await json('/api/list', { list: sec, key: 'pick', value: v }); await refresh(); } catch (x) { say(x.message); } };
+      if (L.off) { const tr = el('tr'), td = el('td'), r = el('input'); r.type = 'radio'; r.name = 'pick-' + sec; r.checked = L.pick == null; r.onchange = () => pick(null);
+        r.setAttribute('aria-label', 'None in use'); td.append(r); tr.append(el('td', '', 'num'), td, el('td', 'None', 'dim')); L.fields.slice(1).forEach(() => tr.append(el('td'))); tr.append(el('td')); tb.append(tr); }
+      for (const r of L.rows) {
+        const tr = el('tr', null, listChg(sec, r.i) ? 'edited' : ''); tr.append(el('td', r.row, 'num'));
+        if ('pick' in L) { const td = el('td'), x = el('input'); x.type = 'radio'; x.name = 'pick-' + sec; x.checked = L.pick === r.i; x.onchange = () => pick(r.i);
+          x.setAttribute('aria-label', `Use ${L.title} ${r.row}`); td.append(x); tr.append(td); }
+        for (const f of L.fields) {
+          const td = el('td'), inp = el('input', null, 'cell' + (f.max > 20 ? ' wide' : ''));
+          const secret = hide && sec === 'mycall' && r.call;
+          if (secret) { td.append(showButton()); tr.append(td); continue; }
+          inp.value = secret ? '' : r[f.key]; inp.placeholder = secret ? 'Hidden' : ''; inp.maxLength = f.kind === 'fm' ? 7 : f.max;
+          inp.setAttribute('aria-label', `${L.title} ${r.row} ${f.label}`); if (f.kind === 'fm') inp.inputMode = 'decimal';
+          if (r.locked.includes(f.key)) { inp.disabled = true; inp.title = 'The radio keeps other data in this slot, so the editor leaves it alone.'; }
+          if (secret) inp.disabled = true;
+          inp.onchange = async () => { try { await json('/api/list', { list: sec, i: r.i, key: f.key, value: inp.value }); await refresh(); } catch (x) { say(x.message); inp.value = r[f.key]; } };
+          td.append(inp); tr.append(td);
+        }
+        const tu = el('td'), undo = el('button', 'Undo'); undo.hidden = !listChg(sec, r.i);
+        undo.onclick = async () => { try { await json('/api/revert', { list: sec, i: r.i }); await refresh(); } catch (x) { say(x.message); } };
+        tu.append(undo); tr.append(tu); tb.append(tr);
+      }
+      const t = el('table'), th = el('thead'); th.append(head); t.append(th, tb); const w = el('div', null, 'wrap'); w.append(t); box.append(w);
+    }
+  });
+}
+const dchg = (sec, i) => S.changes.some(x => x.section === sec && x.n === i);
+const dpost = async (p, o) => { try { await json(p, o); await refresh(); } catch (x) { say(x.message); } };
+function callsigns() {
+  $('cslerr').textContent = S.csl_error; $('cslerr').hidden = !S.csl_error;
+  $('cundo').hidden = !S.changes.some(x => x.section === 'csl');
+  $('crows').replaceChildren(...S.callsigns.map((c, k) => {
+    const tr = el('tr', null, dchg('csl', c.i) ? 'edited' : ''); tr.append(el('td', String(k + 1), 'num'));
+    for (const [f, n] of [['name', 16], ['call', 8], ['comment', 32]]) {
+      const td = el('td'), x = el('input', null, 'cell' + (n > 20 ? ' wide' : '')); x.value = c[f]; x.maxLength = n; x.setAttribute('aria-label', `Callsign list ${k + 1} ${f}`);
+      x.onchange = () => dpost('/api/callsign', { i: c.i, form: { ...c, [f]: x.value } }); td.append(x); tr.append(td);
+    }
+    const td = el('td'); for (const [t, op] of [['↑', 'up'], ['↓', 'down'], ['Delete', 'delete']]) { const b = el('button', t); b.setAttribute('aria-label', `${op} ${c.call}`); b.onclick = () => dpost('/api/dlist', { kind: 'csl', op, i: c.i }); td.append(b, ' '); }
+    tr.append(td); return tr; }));
+}
+const DUP = ['Off', 'Minus', 'Plus'];
+function repeaters() {
+  $('rpterr').textContent = S.rpt_error; $('rpterr').hidden = !S.rpt_error;
+  $('rundo').hidden = !S.changes.some(x => x.section === 'rpt'); $('nundo').hidden = !S.changes.some(x => x.section === 'rptnames');
+  const q = $('rq').value.trim().toLowerCase(), N = S.rpt_names;
+  const list = S.repeaters.map((r, k) => [r, k]).filter(([r]) => !q || [r.name, r.sub, r.call, r.gw, mhz(r.freq), N.area[r.area], N.country[r.country]].some(v => (v || '').toLowerCase().includes(q)));
+  const shown = list.slice(0, 300);
+  $('rrows').replaceChildren(...shown.map(([r, k]) => {
+    const tr = el('tr', null, dchg('rpt', r.i) ? 'edited' : ''), b = el('button', 'Edit'); b.onclick = () => openRpt(r);
+    const tb = el('td'); tb.append(b);
+    tr.append(el('td', String(k + 1), 'num'), el('td', r.name), el('td', r.sub, 'dim'), el('td', r.call), el('td', r.gw, 'dim'), el('td', mhz(r.freq), 'num'),
+      el('td', r.duplex ? `${r.duplex === 1 ? '−' : '+'}${mhz(r.offset)}` : 'Off', 'dim'), el('td', `${N.area[r.area] || ''}, ${N.country[r.country] || ''}`, 'dim'), el('td', r.skip ? 'Skip' : '', 'dim'), tb);
+    return tr; }));
+  $('rcount').textContent = `${list.length} of ${S.repeaters.length} repeaters` + (list.length > shown.length ? `, first ${shown.length} shown: search to narrow` : '');
+  $('rnames').replaceChildren(...['continent', 'country', 'area'].flatMap(kind => N[kind].map((n, j) => [n, j]).filter(([n, j]) => n || S.repeaters.some(r => r[kind] === j)).map(([n, j]) => {
+    const l = el('label', `${kind[0].toUpperCase() + kind.slice(1)} ${j}`), x = el('input'); x.value = n; x.maxLength = 16;
+    x.onchange = () => dpost('/api/rptname', { kind, j, name: x.value }); l.append(x); return l; })));
+}
+const RF = $('rf'); let rcur = null;
+function rfields() { RF.querySelector('[data-dup]').hidden = RF.duplex.value === '0'; RF.querySelectorAll('[data-pos]').forEach(x => x.hidden = RF.acc.value === '0'); }
+function openRpt(r) {
+  rcur = r; RF.reset(); $('rerr').hidden = true; $('rt').textContent = r ? `Repeater ${r.call}` : 'Add repeater';
+  const N = S.rpt_names, named = kind => N[kind].map((n, j) => [n, j]).filter(([n]) => n);
+  for (const kind of ['continent', 'country', 'area']) RF[kind].replaceChildren(...named(kind).map(([n, j]) => new Option(n, j)));
+  RF.utc.replaceChildren(...Array.from({ length: 113 }, (_, k) => { const v = k - 56, h = Math.floor(Math.abs(v) / 4), m = Math.abs(v) % 4 * 15; return new Option(`UTC ${v < 0 ? '−' : '+'}${h}:${String(m).padStart(2, '0')}`, v); }));
+  const v = r || { name: '', sub: '', call: '', gw: '', freq: 0, duplex: 0, offset: 0, acc: 0, lat: '', lon: '', utc: 0, skip: false, ...(S.repeaters.at(-1) ? { continent: S.repeaters.at(-1).continent, country: S.repeaters.at(-1).country, area: S.repeaters.at(-1).area } : {}) };
+  for (const k of ['name', 'sub', 'call', 'gw', 'lat', 'lon']) RF[k].value = v[k].trim ? v[k].trimEnd() : v[k];
+  RF.freq.value = v.freq ? mhz(v.freq) : ''; RF.offset.value = v.duplex ? mhz(v.offset) : ''; RF.duplex.value = v.duplex; RF.acc.value = v.acc; RF.utc.value = v.utc; RF.skip.checked = v.skip;
+  for (const k of ['continent', 'country', 'area']) if (v[k] != null) RF[k].value = v[k];
+  ['rdel', 'rup', 'rdown'].forEach(id => $(id).hidden = !r); rfields(); $('rdlg').showModal(); RF.name.focus();
+}
+RF.duplex.oninput = RF.acc.oninput = rfields; $('rcancel').onclick = () => $('rdlg').close();
+RF.onsubmit = async e => { e.preventDefault(); const form = Object.fromEntries(new FormData(RF)); form.skip = RF.skip.checked;
+  if (rcur) { form.call = form.call.toUpperCase() === rcur.call.trimEnd() ? rcur.call : form.call; form.gw = form.gw.toUpperCase() === rcur.gw.trimEnd() ? rcur.gw : form.gw; }
+  try { await json('/api/repeater', { i: rcur ? rcur.i : null, form }); $('rdlg').close(); await refresh(); } catch (x) { $('rerr').textContent = x.message; $('rerr').hidden = false; } };
+$('rdel').onclick = async () => { $('rdlg').close(); await dpost('/api/dlist', { kind: 'rpt', op: 'delete', i: rcur.i }); };
+$('rup').onclick = async () => { $('rdlg').close(); await dpost('/api/dlist', { kind: 'rpt', op: 'up', i: rcur.i }); };
+$('rdown').onclick = async () => { $('rdlg').close(); await dpost('/api/dlist', { kind: 'rpt', op: 'down', i: rcur.i }); };
+$('radd').onclick = () => openRpt(null); $('rq').oninput = repeaters;
+$('cadd').onclick = () => { const call = prompt('Callsign to add (UR call, up to 8 characters):'); if (call) dpost('/api/callsign', { i: null, form: { name: '', call, comment: '' } }); };
+$('cundo').onclick = () => dpost('/api/revert', { list: 'csl' }); $('rundo').onclick = () => dpost('/api/revert', { list: 'rpt' }); $('nundo').onclick = () => dpost('/api/revert', { list: 'rptnames' });
 async function refresh() {
   S = await api('/api/state');
-  $('start').hidden = S.loaded; $('data').hidden = !S.loaded; $('save').disabled = $('csv').disabled = !S.loaded;
+  $('start').hidden = S.loaded; $('data').hidden = !S.loaded; $('lshow').hidden = !S.loaded; $('save').disabled = $('csv').disabled = !S.loaded;
   $('port').hidden = S.ports.length < 2; $('port').replaceChildren(...S.ports.map(p => new Option(p.replace('/dev/', ''), p)));
   const nc = S.loaded ? S.changes.length : 0; $('write').disabled = !nc || !S.from_radio; $('write').textContent = nc ? `Write to radio (${nc})` : 'Write to radio';
   $('write').title = nc && !S.from_radio ? 'Only a codeplug read from the radio can be written.' : '';
@@ -180,7 +397,7 @@ async function refresh() {
     options($('fmode'), 'All modes', [...new Set(S.channels.map(c => c.mode))].sort().map(m => [m, m]));
     options($('fgroup'), 'All groups', S.groups.map((g, i) => [g, String(i)]).filter(([, i]) => S.channels.some(c => String(c.group) === i)));
     $('lwarn').hidden = !S.channels.some(c => c.warn.length); if ($('lwarn').hidden) $('fwarn').checked = false;
-    rows(); settings();
+    rows(); special(); groups(); lists(); callsigns(); repeaters(); settings();
   }
   if (S.job.state !== 'idle') watch();
 }
@@ -209,11 +426,13 @@ function fields() {
   $('tl').textContent = m === 'M17' ? 'Destination' : pr ? (m === 'DMR' ? 'DMR ID' : 'Unit ID') : 'Talkgroup';
 }
 function openChannel(c) {
+  const fixed = c?.empty ? c : null; if (fixed) c = null; const sp = (c || fixed)?.n >= 1000;
   cur = c; F.reset(); $('ferr').hidden = true;
   const used = new Set(S.channels.map(x => x.n)); let free = 0; while (used.has(free)) free++;
-  if (!c && free > 999) return say('All 1000 channels are in use. Delete one first.');
-  $('dt').textContent = c ? `Channel ${String(c.n).padStart(3, '0')}` : 'Add channel';
-  F.n.value = c ? c.n : free; F.n.readOnly = !!c;
+  if (!c && !fixed && free > 999) return say('All 1000 channels are in use. Delete one first.');
+  $('dt').textContent = c ? (sp ? c.label : `Channel ${String(c.n).padStart(3, '0')}`) : fixed ? `Set ${fixed.label}` : 'Add channel';
+  F.n.value = c ? c.n : fixed ? fixed.n : free; F.n.readOnly = !!c || !!fixed; $('lnum').hidden = sp;
+  F.querySelectorAll('[data-mem]').forEach(x => x.hidden = sp);
   F.cc.replaceChildren(new Option(`Radio setting (now ${S.settings.dmr_cc})`, ''), ...Array.from({ length: 16 }, (_, i) => new Option(i, i)));
   F.group.replaceChildren(...S.groups.map((g, i) => new Option(g, i)));
   F.tone.replaceChildren(new Option('None', ''), ...S.tones.map(t => new Option(`Tone ${t.toFixed(1)}`)), ...S.tones.map(t => new Option(`CTCSS ${t.toFixed(1)}`)), ...S.dcs.map(d => new Option(`DCS ${String(d).padStart(3, '0')}`)));
@@ -225,10 +444,10 @@ function openChannel(c) {
     F.mode.value = c.rxonly ? c.stock : c.mode; F.private.value = c.private ? '1' : ''; F.target.value = c.target ?? ''; F.slot.value = c.slot ?? 2;
     F.cc.value = c.cc_from === 'name' ? c.cc : ''; F.ran.value = c.ran ?? 1; F.dgid.value = c.dgid ?? 0; F.ur.value = c.mode === 'D-STAR' ? c.ur : 'CQCQCQ';
     F.tone.value = c.tone; F.group.value = c.group ?? 0; F.skip.checked = c.skip;
-  } else { F.mode.value = 'DMR'; F.ran.value = 1; F.dgid.value = 0; F.ur.value = 'CQCQCQ'; }
+  } else { F.mode.value = sp ? 'FM' : 'DMR'; F.ran.value = 1; F.dgid.value = 0; F.ur.value = 'CQCQCQ'; }
   const own = k => (S.settings.my_call || '').padEnd(7).slice(0, 7) + k, rp = (v, k) => v && v !== 'DIRECT' ? v : S.settings.my_call ? own(k) : '';
   F.path.value = c?.mode === 'D-STAR' && c.stock === 'DV' ? 'direct' : 'repeater'; F.rpt1.value = rp(c?.rpt1, 'B'); F.rpt2.value = rp(c?.rpt2, 'G');
-  $('del').hidden = !c; $('undo').hidden = !c || !S.changes.some(x => x.n === c.n); fields(); $('dlg').showModal(); (c ? F.name : F.name).focus();
+  $('del').hidden = !c || c.n >= 1131; $('undo').hidden = !c || !chg('channel', c.n); fields(); $('dlg').showModal(); (c ? F.name : F.name).focus();
 }
 const fail = e => { $('ferr').textContent = e.message; $('ferr').hidden = false; };
 F.onsubmit = async e => {
@@ -240,16 +459,17 @@ $('del').onclick = async () => { try { await json('/api/channel', { n: cur.n, fo
 $('undo').onclick = async () => { try { await json('/api/revert', { n: cur.n }); $('dlg').close(); await refresh(); } catch (x) { fail(x); } };
 $('add').onclick = () => openChannel(null);
 $('rows').onclick = e => { const tr = e.target.closest('tr[data-n]'); if (tr) openChannel(S.channels.find(c => c.n === Number(tr.dataset.n))); };
-$('write').onclick = () => { $('wlist').replaceChildren(...S.changes.map(c => el('li', `${c.kind} ${String(c.n).padStart(3, '0')} ${c.name}` + (c.was ? ` (replaces ${c.was})` : '')))); $('wdlg').showModal(); };
+$('write').onclick = () => { $('wlist').replaceChildren(...S.changes.map(c => el('li', `${c.kind} ${c.label}` + (c.was ? ` (was ${c.was})` : '')))); $('wdlg').showModal(); };
 $('wno').onclick = () => $('wdlg').close();
 $('wall').onclick = async () => { $('wdlg').close(); try { await json('/api/revert', {}); await refresh(); } catch (e) { say(e.message); } };
 $('wyes').onclick = async () => { $('wdlg').close(); say(); try { await json('/api/write', { port: $('port').value || null }); watch(); } catch (e) { say(e.message); } };
 addEventListener('beforeunload', e => { if (S?.changes?.length) e.preventDefault(); });
-for (const id of ['q', 'fmode', 'fgroup', 'fwarn']) $(id).oninput = rows; $('show').onchange = settings;
-const tabs = [$('t-ch'), $('t-set')];
+for (const id of ['q', 'fmode', 'fgroup', 'fwarn']) $(id).oninput = rows; $('sq').oninput = $('schg').onchange = settings; $('show').onchange = () => { settings(); lists(); };
+const tabs = [...document.querySelectorAll('[role=tab]')];
 const pick = t => tabs.forEach(x => { const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; $(x.getAttribute('aria-controls')).hidden = !on; });
-tabs.forEach((t, i) => { t.onclick = () => pick(t); t.onkeydown = e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const n = tabs[1 - i]; pick(n); n.focus(); } }; });
-refresh().catch(e => say(e.message));
+tabs.forEach((t, i) => { t.onclick = () => pick(t); t.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { const n = tabs[(i + d + tabs.length) % tabs.length]; pick(n); n.focus(); } }; });
+tabs.forEach(t => t.addEventListener('click', () => history.replaceState(null, '', '#' + t.id)));
+refresh().then(() => { const t = $(location.hash.slice(1)); if (t && tabs.includes(t)) pick(t); }).catch(e => say(e.message));
 </script>
 </body>
 </html>

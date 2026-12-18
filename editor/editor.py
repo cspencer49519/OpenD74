@@ -63,8 +63,6 @@ class Programming:
          E                     -> ACK, and the radio restarts
     Nothing else is ever sent: that mode has other commands."""
     ACK, NAK = b'\x06', b'\x15'
-    WRITABLE = ((0x2000, 0x2000 + 4 * codeplug.CHANNELS), (0x4000, 0x4000 + (codeplug.CHANNELS + 5) // 6 * 256),
-                (0x10000, 0x10000 + 16 * codeplug.CHANNELS))
 
     def __init__(self, radio):
         self.s = radio.s
@@ -87,8 +85,8 @@ class Programming:
         return d[5:]
 
     def write(self, addr, data):
-        if len(data) != 256 or addr % 256 or not any(a <= addr < b for a, b in self.WRITABLE):
-            raise ValueError('Refused to write outside the memory channels.')
+        if len(data) != 256 or addr % 256 or not any(codeplug.area(addr + j) for j in range(256)):
+            raise ValueError('Refused to write outside the parts of the codeplug the editor knows.')
         self.s.write(b'W' + addr.to_bytes(3, 'big') + b'\0' + data)
         if self.s.read(1) != self.ACK:
             raise OSError('The radio did not confirm a write.')
@@ -103,27 +101,30 @@ class Stale(OSError):
 
 
 def write_channels(radio, base, img, progress=lambda f: None):
-    """writes the channel blocks that differ. base: what the radio must still hold; raises before writing if it does not"""
+    """writes the blocks that differ. base: what the radio must still hold where it was edited; raises before writing
+    anything if it does not. Returns what the radio holds afterwards in those blocks, as {address: bytes}."""
     todo = codeplug.blocks(base, img)
     if not todo:
         raise ValueError('There are no changes to write.')
     p = Programming(radio)
-    wrote = False
+    wrote, plan = False, {}
     try:
         for a in todo:
-            if p.read(a) != base[a:a + 256]:
-                raise Stale('The radio\'s channels have changed since you read them. Nothing was written.')
+            plan[a] = codeplug.merge(a, base[a:a + 256], img[a:a + 256], p.read(a))
+            if plan[a] is None:
+                raise Stale('The radio\'s data has changed since you read it. Nothing was written.')
         for i, a in enumerate(todo):
             wrote = True
-            p.write(a, img[a:a + 256])
+            p.write(a, plan[a])
             progress((i + 1) / len(todo))
         for a in todo:
-            if p.read(a) != img[a:a + 256]:
+            if p.read(a) != plan[a]:
                 raise OSError('A block read back differently from what was written.')
+        return plan
     except Exception as e:
         if wrote:
             raise OSError(f'{e} Some changes may be on the radio. Read the radio again to see what it holds; '
-                          'the backup made before writing has the old channels.') from e
+                          'the backup made before writing has the old data.') from e
         raise
     finally:
         try:
@@ -157,16 +158,66 @@ class State:
                 raise ValueError('No codeplug is open.')
             self.img = codeplug.edit(self.img, n, form)
 
-    def revert(self, n=None):
-        """undo channel n, or everything"""
+    def edit_group(self, g, name):
         with self.lock:
             if self.job['state'] != 'idle' or self.img is None:
                 raise OSError('Wait until the radio is finished.')
-            if n is None:
+            self.img = codeplug.set_group(self.img, g, name)
+
+    def edit_list(self, sec, i, key, value):
+        with self.lock:
+            if self.job['state'] != 'idle' or self.img is None:
+                raise OSError('Wait until the radio is finished.')
+            self.img = codeplug.set_list(self.img, sec, i, key, value)
+
+    def apply(self, f, *a):
+        """run an editing function codeplug.f(img, *a) on the codeplug being edited"""
+        with self.lock:
+            if self.job['state'] != 'idle' or self.img is None:
+                raise OSError('Wait until the radio is finished.')
+            self.img = f(self.img, *a)
+
+    def edit_setting(self, sid, value):
+        with self.lock:
+            if self.job['state'] != 'idle' or self.img is None:
+                raise OSError('Wait until the radio is finished.')
+            self.img = codeplug.set_menu(self.img, sid, value)
+
+    def revert(self, n=None, group=None, lst=None, i=None, setting=None):
+        """undo channel n, group name g, list entry (lst, i), menu setting, or everything"""
+        with self.lock:
+            if self.job['state'] != 'idle' or self.img is None:
+                raise OSError('Wait until the radio is finished.')
+            if lst in ('rpt', 'csl', 'rptnames'):        # a whole D-STAR list: its links tie the entries together
+                ranges = {'rpt': [(codeplug.RPT, codeplug.RPT_HT), (codeplug.RPT_HT, codeplug.RPT_HT + 4)],
+                          'csl': [(codeplug.CSL, codeplug.CSL + 0x40 * codeplug.CSL_N), (codeplug.CSL_HT, codeplug.CSL_HT + 4)],
+                          'rptnames': [(a, a + 16 * n) for a, n in codeplug.RPT_NAMES.values()]}[lst]
+                img = bytearray(self.img)
+                for a, b in ranges:
+                    img[a:b] = self.base[a:b]
+                self.img = bytes(img)
+            elif setting is not None:
+                img = bytearray(self.img)
+                for a, b in codeplug.menu_ranges(codeplug.MENU_BY_ID[str(setting)]):
+                    img[a:b] = self.base[a:b]
+                self.img = bytes(img)
+            elif lst is not None:
+                d = codeplug.LISTS[lst]
+                img = bytearray(self.img)
+                ranges = [(f['addr'](i), f['size'] + (1 if f['kind'] == 'fm' else 0)) for f in d['fields']] if i is not None \
+                    else [(d['pick'][0], 1)]
+                for a, k in ranges:
+                    img[a:a + k] = self.base[a:a + k]
+                self.img = bytes(img)
+            elif group is not None:
+                g = codeplug.number(group, 'Group', 0, codeplug.GROUPS - 1)
+                a = codeplug.GROUP_NAMES + 16 * g
+                self.img = self.img[:a] + self.base[a:a + 16] + self.img[a + 16:]
+            elif n is None:
                 self.img = self.base
-                return
-            n = codeplug.number(n, 'Channel', 0, codeplug.CHANNELS - 1)
-            self.img = codeplug.copy_channels(self.base, self.img, [n])
+            else:
+                n = codeplug.number(n, 'Channel', 0, codeplug.ALL - 1)
+                self.img = codeplug.copy_channels(self.base, self.img, [n])
 
     def start_write(self, port):
         with self.lock:
@@ -196,8 +247,11 @@ class State:
             if r.cmd('ID') != 'ID TH-D74':
                 raise OSError('The device on USB did not answer as a TH-D74. Nothing was written.')
             self.backup()
-            write_channels(r, self.base, self.img, lambda f: self.job.update(done=f))
-            self.base = self.img
+            held = write_channels(r, self.base, self.img, lambda f: self.job.update(done=f))
+            img = bytearray(self.img)
+            for a, d in held.items():
+                img[a:a + 256] = d
+            self.img = self.base = bytes(img)
             self.source = 'Radio, written ' + time.strftime('%H:%M')
             self.job = {'state': 'idle', 'done': 1, 'error': '', 'note': 'Written and checked. The radio is restarting.'}
         except (OSError, ValueError) as e:
@@ -252,7 +306,7 @@ class State:
     def view(self):
         d = {'loaded': self.img is not None, 'source': self.source, 'job': self.job, 'ports': ports()}
         if self.img is not None:
-            d.update(codeplug.decode(self.img), changes=self.changes(), from_radio=self.from_radio,
+            d.update(codeplug.decode(self.img), changes=self.changes(), from_radio=self.from_radio, menu_defs=codeplug.MENU,
                      tones=codeplug.TONES, dcs=codeplug.DCS)
         return d
 
@@ -260,8 +314,42 @@ class State:
         out = []
         for n in codeplug.changed(self.base, self.img):
             old, new = codeplug.channel(self.base, n), codeplug.channel(self.img, n)
-            out.append({'n': n, 'kind': 'Add' if not old else 'Delete' if not new else 'Change', 'name': (new or old)['name'],
+            out.append({'section': 'channel', 'n': n, 'kind': 'Add' if not old else 'Delete' if not new else 'Change',
+                        'label': f'channel {codeplug.label(n)} {(new or old)["name"]}',
                         'was': old['name'] if old and new and old['name'] != new['name'] else ''})
+        lb, li = codeplug.lists(self.base), codeplug.lists(self.img)
+        for sec, d in li.items():
+            if d.get('pick') != lb[sec].get('pick'):
+                out.append({'section': 'list', 'list': sec, 'n': None, 'kind': 'Change', 'was': '',
+                            'label': f'{d["title"]}: in use ' + ('none' if d['pick'] is None else d['rows'][d['pick']]['row'])})
+            for r, o in zip(d['rows'], lb[sec]['rows']):
+                if any(r[f['key']] != o[f['key']] for f in d['fields']):
+                    show = ' '.join(r[f['key']] for f in d['fields'] if r[f['key']]) or '(empty)'
+                    was = ' '.join(o[f['key']] for f in d['fields'] if o[f['key']])
+                    out.append({'section': 'list', 'list': sec, 'n': r['i'], 'kind': 'Change', 'label': f'{d["title"]} {r["row"]}: {show}',
+                                'was': was})
+        for m, o, x in zip(codeplug.MENU, codeplug.menu(self.base), codeplug.menu(self.img)):
+            if o['value'] != x['value']:
+                out.append({'section': 'setting', 'n': m['id'], 'kind': 'Set', 'was': o['text'],
+                            'label': f'{m["menu"]} {m["label"]} to {x["text"]}'})
+        ob, oi = codeplug.dstar_lists(self.base), codeplug.dstar_lists(self.img)
+        for key, kind, title, show in (('repeaters', 'rpt', 'repeater', lambda r: f'{r["call"].strip()} {r["name"]}'),
+                                       ('callsigns', 'csl', 'callsign list entry', lambda r: f'{r["call"].strip()} {r["name"]}')):
+            old, new = {r['i']: r for r in ob[key]}, {r['i']: r for r in oi[key]}
+            for i in sorted(set(old) | set(new)):
+                if i not in old or i not in new or old[i] != new[i]:
+                    k = 'Add' if i not in old else 'Delete' if i not in new else 'Change'
+                    out.append({'section': kind, 'n': i, 'kind': k, 'label': f'{title} {show(new.get(i) or old[i])}', 'was': ''})
+            if [r['i'] for r in ob[key] if r['i'] in new] != [r['i'] for r in oi[key] if r['i'] in old]:
+                out.append({'section': kind, 'n': None, 'kind': 'Reorder', 'label': f'{title}s', 'was': ''})
+        for kind, names in oi['rpt_names'].items():
+            for j, (a, b) in enumerate(zip(ob['rpt_names'][kind], names)):
+                if a != b:
+                    out.append({'section': 'rptnames', 'n': j, 'kind': 'Rename', 'label': f'repeater {kind} {j} to {b}', 'was': a})
+        for g in range(codeplug.GROUPS):
+            old, new = codeplug.group_name(self.base, g), codeplug.group_name(self.img, g)
+            if old != new:
+                out.append({'section': 'group', 'n': g, 'kind': 'Rename', 'label': f'group {g} to {new}', 'was': old})
         return out
 
     def csv(self):
@@ -345,8 +433,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif self.path == '/api/channel':
                 q = json.loads(body)
                 self.state.edit(q['n'], q['form'])
+            elif self.path == '/api/group':
+                q = json.loads(body)
+                self.state.edit_group(q['g'], q['name'])
+            elif self.path == '/api/repeater':
+                q = json.loads(body)
+                self.state.apply(codeplug.set_repeater, q.get('i'), q['form'])
+            elif self.path == '/api/callsign':
+                q = json.loads(body)
+                self.state.apply(codeplug.set_callsign, q.get('i'), q['form'])
+            elif self.path == '/api/dlist':
+                q = json.loads(body)
+                if q['op'] == 'delete':
+                    self.state.apply(codeplug.list_delete, q['kind'], q['i'])
+                else:
+                    self.state.apply(codeplug.list_move, q['kind'], q['i'], -1 if q['op'] == 'up' else 1)
+            elif self.path == '/api/rptname':
+                q = json.loads(body)
+                self.state.apply(codeplug.set_rpt_name, q['kind'], q['j'], q['name'])
+            elif self.path == '/api/setting':
+                q = json.loads(body)
+                self.state.edit_setting(q['id'], q.get('value'))
+            elif self.path == '/api/list':
+                q = json.loads(body)
+                self.state.edit_list(q['list'], q.get('i'), q['key'], q.get('value'))
             elif self.path == '/api/revert':
-                self.state.revert(json.loads(body or b'{}').get('n'))
+                q = json.loads(body or b'{}')
+                self.state.revert(q.get('n'), q.get('group'), q.get('list'), q.get('i'), q.get('setting'))
             elif self.path == '/api/open':
                 self.state.load(body, 'File')
             else:

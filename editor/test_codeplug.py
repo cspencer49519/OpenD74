@@ -140,7 +140,7 @@ def test_edit():
         try: one(**bad)
         except ValueError: continue
         raise AssertionError(bad)
-    other = bytearray(img); other[0x1100] = 0
+    other = bytearray(img); other[0x4E010] = 0                                  # calibration: never written
     try: cp.blocks(img, bytes(other)); raise AssertionError('settings change accepted')
     except ValueError: pass
 
@@ -223,10 +223,220 @@ def test_write():
     r = editor.Radio.__new__(editor.Radio); r.s = FakeSerial(other); editor.write_channels(r, bytes(other), merged); assert bytes(r.s.mem) == merged
     f, err = run(base, fail=1); assert 'Some changes may be on the radio' in err and f.log[-1] == 'E'
     r = editor.Radio.__new__(editor.Radio); r.s = FakeSerial(base); p = editor.Programming(r)
-    for a in (0, 0x1000, 0x1F00, 0x3000, 0xF000, 0x14000, 0x4FF00, 0x200000, 0x4001):
+    for a in (0x4E000, 0x4E200, 0x1F00, 0x3200, 0xFE00, 0x14600, 0x4FF00, 0x200000, 0x4001):
         try: p.write(a, bytes(256)); raise AssertionError(hex(a))
         except ValueError: pass
     assert not r.s.log
+
+
+def test_groups():
+    base = bytearray(blank()); put(base, 0, 'A', 146520000, group=4)
+    base[cp.GROUP_NAMES + 16 * 4:cp.GROUP_NAMES + 16 * 5] = b'GRP-4'.ljust(16, b'\0'); base = bytes(base)
+    new = cp.set_group(base, 4, 'Repeaters North')
+    assert cp.decode(new)['groups'][4] == 'Repeaters North' and cp.blocks(base, new) == [cp.GROUP_NAMES]
+    assert cp.group_name(cp.set_group(new, 4, ''), 4) == 'GRP-4' and cp.group_name(cp.set_group(new, 29, 'X' * 16), 29) == 'X' * 16
+    for bad in ('X' * 17, 'caf\u00e9'):
+        try: cp.set_group(base, 4, bad); raise AssertionError(bad)
+        except ValueError: pass
+    try: cp.set_group(base, 30, 'x'); raise AssertionError('group 30')
+    except ValueError: pass
+    # a group name shares its block with data the radio may change: only the edited bytes are written
+    cur = bytearray(base); cur[cp.GROUP_NAMES + 16 * 10] = 0x41                  # group 10 renamed on the radio
+    a = cp.GROUP_NAMES
+    m = cp.merge(a, base[a:a + 256], new[a:a + 256], bytes(cur[a:a + 256]))
+    assert m[16 * 4:16 * 5] == new[a + 64:a + 80] and m[16 * 10] == 0x41 and m[:64] == base[a:a + 64]
+    cur[a + 64] = 0x5A                                                         # renamed on the radio meanwhile: conflict
+    assert cp.merge(a, base[a:a + 256], new[a:a + 256], bytes(cur[a:a + 256])) is None
+    # the channel blocks stay strict
+    ch = cp.edit(base, 0, dict(mode='FM', name='B', freq='146.52'))
+    c2 = bytearray(base); c2[cp.NAMES + 16 * 1] = 0x41
+    assert cp.strict(cp.NAMES) and not cp.strict(cp.GROUP_NAMES)
+    assert cp.merge(cp.NAMES, base[cp.NAMES:cp.NAMES + 256], ch[cp.NAMES:cp.NAMES + 256], bytes(c2[cp.NAMES:cp.NAMES + 256])) is None
+    # written through programming mode, together with a channel; the radio keeps its own byte
+    both = cp.set_group(ch, 4, 'Repeaters North')
+    r = editor.Radio.__new__(editor.Radio); r.s = FakeSerial(bytes(cur[:a + 64]) + base[a + 64:a + 80] + bytes(cur[a + 80:]))
+    held = editor.write_channels(r, base, both)
+    assert r.s.mem[a + 16 * 10] == 0x41 and cp.group_name(bytes(r.s.mem), 4) == 'Repeaters North' and set(held) == set(cp.blocks(base, both))
+    w = [x[1] for x in r.s.log if x[0] == 'W']; assert w == cp.blocks(base, both) and w.index(cp.GROUP_NAMES) > w.index(cp.NAMES), w
+
+
+def test_settings_menu():
+    img = bytes(blank())
+    by = cp.MENU_BY_ID
+    # every setting decodes an erased image and takes its own value back (erased VFO limits, 0xFF selectors and an
+    # empty APRS callsign are refused: a radio never holds them, the full reset writes them)
+    for m, x in zip(cp.MENU, cp.menu(img)):
+        if m['type'] != 'vfo' and x['value'] not in (255, ''):
+            cp.set_menu(img, m['id'], x['value'])
+    # choice with a stored order that is not the list order (900 Backlight Control: 2 Auto, 3 Auto(DC-IN), 0 Manual, 1 On)
+    e = cp.set_menu(img, '900', 0); assert e[0x1060] == 0 and cp.menu_text(e, by['900']) == 'Manual'
+    try: cp.set_menu(img, '900', 7); raise AssertionError('900 = 7')
+    except ValueError: pass
+    # bits: 997 keeps 996 in the same byte, and the check byte follows
+    e = cp.set_menu(cp.set_menu(img, '996', 22), '997', 3)
+    assert e[0x10EC] == 0xC0 | 22 and e[0x10ED] == e[0x10EC] ^ 0xFF and cp.menu_text(e, by['996']) == '+50 Hz', e[0x10EC:0x10F0]
+    assert cp.menu_text(e, by['997']) == 'MMDVM Hotspot'
+    # flags
+    e = cp.set_menu(img, '406', [0, 4]); assert e[0x1105] & 0x3F == 0b10001 and cp.menu_text(e, by['406']) == '$GPGGA, $GPRMC'
+    # numbers: stored offset (170 Pitch Frequency = value - 4) and a u16
+    e = cp.set_menu(img, '170', 7); assert e[0x1024] == 3 and cp.menu_text(e, by['170']) == '700 Hz'
+    e = cp.set_menu(img, '413', 1800); assert e[0x1110:0x1112] == (1800).to_bytes(2, 'little')
+    for sid, v in (('170', 11), ('413', 1), ('901', 61)):
+        try: cp.set_menu(img, sid, v); raise AssertionError((sid, v))
+        except ValueError: pass
+    # erased bytes read as the radio shows them
+    assert cp.menu_text(img, by['590']) == 'Off' and cp.menu_value(img, by['591']) == 28 and cp.menu_text(img, by['596']) == 'First'
+    # texts: character set, length, the APRS callsign split as the radio's setter does it
+    e = cp.set_menu(img, '500', 'n0call-7'); assert e[0x1200:0x1209] == b'N0CALL-7\0' and cp.menu_value(e, by['500']) == 'N0CALL-7'
+    e = cp.set_menu(e, '500', 'N0CALL'); assert e[0x1206:0x1209] == bytes(3)
+    for v in ('N0CALL-16', 'TOOLONG1', 'N0 CALL'):
+        try: cp.set_menu(img, '500', v); raise AssertionError(v)
+        except ValueError: pass
+    e = cp.set_menu(img, '598', ''); assert cp.menu_value(e, by['598']) == 'TEMP'
+    e = cp.set_menu(img, '593', 'wide1-1,wide2-1'); assert cp.menu_value(e, by['593']) == 'WIDE1-1,WIDE2-1'
+    try: cp.set_menu(img, '595', 'CA-1'); raise AssertionError('595 with -')
+    except ValueError: pass
+    e = cp.set_menu(img, '903', 'Hello, world!'); assert cp.menu_value(e, by['903']) == 'Hello, world!'
+    # programmable VFO: whole MHz, the upper limit stored exclusive
+    e = cp.set_menu(img, '100a', ['144', '148']); assert e[0x750:0x758] == struct.pack('<II', 144_000_000, 149_000_000)
+    try: cp.set_menu(img, '100a', [130, 148]); raise AssertionError('vfo')
+    except ValueError: pass
+    # OpenD74 words as dmr/arm/menu.c packs them
+    e = cp.set_menu(cp.set_menu(img, '995', '1234567'), '992', 7)
+    assert cp.pair(e, 0x10E4) == 1234567 | (7 ^ 1) << 24 and cp.menu_value(e, by['995']) == '1234567' and cp.menu_value(e, by['992']) == 7
+    assert cp.menu_value(cp.set_menu(e, '995', ''), by['992']) == 7
+    e = cp.set_menu(cp.set_menu(img, '994', '4321'), '998', '2a5')
+    assert cp.pair(e, 0x10F8) == 4321 | (0x8000 | 0x2A5) << 16 and cp.menu_value(e, by['998']) == '2A5'
+    e = cp.set_menu(e, '998', 'Auto'); assert cp.pair(e, 0x10F8) == 4321 and cp.menu_value(e, by['994']) == '4321'
+    e = cp.set_menu(img, '993', '3100000'); assert cp.pair(e, 0x10F0) == 3100000
+    assert cp.set_menu(e, '993', '')[0x10F0:0x10F8] == b'\xff' * 8
+    for sid, v in (('993', '16777216'), ('994', '65536'), ('995', '2097152'), ('998', '1000'), ('998', 'G')):
+        try: cp.set_menu(img, sid, v); raise AssertionError((sid, v))
+        except ValueError: pass
+    # the agreed settings decode as the firmware's own settings() view
+    s = cp.settings(cp.set_menu(cp.set_menu(img, '993', '3100000'), '992', 3))
+    assert s['dmr_id'] == 3100000 and s['dmr_cc'] == 3
+
+
+def test_lists():
+    img = bytearray(blank()); img[0x40:0x50] = bytes([1, 1, 3, 1, 0, 1]) + bytes(10); img = bytes(img)
+    L = cp.lists(img)
+    assert L['dtmf']['rows'][0]['locked'] == ['code'] and L['dtmf']['rows'][0]['code'] == ''
+    try: cp.set_list(img, 'dtmf', 0, 'code', '123'); raise AssertionError('locked slot written')
+    except ValueError: pass
+    e = cp.set_list(cp.set_list(img, 'dtmf', 1, 'code', '12a*# 4'), 'dtmf', 1, 'name', 'Autopatch')
+    assert e[0x50:0x60] == b'12A*# 4'.ljust(16, b'\0') and e[0x110:0x120] == b'Autopatch'.ljust(16, b'\0')
+    assert e[0x40:0x50] == img[0x40:0x50]
+    for sec, i, key, v in (('dtmf', 1, 'code', '12E'), ('echolink', 0, 'code', '1 2'), ('echolink', 0, 'name', 'TOOLONG12'),
+                           ('mycall', 0, 'call', 'N0CALL-1'), ('phrases', 0, 'text', 'curly {'), ('status', 0, 'text', 'x' * 43)):
+        try: cp.set_list(img, sec, i, key, v); raise AssertionError((sec, key, v))
+        except ValueError: pass
+    e = cp.set_list(img, 'mycall', 2, 'call', 'n0call b'); assert e[0x2B1 + 24:0x2B1 + 32] == b'N0CALL B'
+    e = cp.set_list(e, 'mycall', None, 'pick', 2); assert e[0x2B0] == 2 and cp.lists(e)['mycall']['pick'] == 2
+    e = cp.set_list(img, 'txmsg', None, 'pick', None); assert e[0x1A60] == 0 and cp.lists(e)['txmsg']['pick'] is None
+    e = cp.set_list(e, 'txmsg', None, 'pick', 4); assert e[0x1A60] == 5
+    # FM radio memories: stored and cleared as the radio does (0xC001E818 / 0xC001E890)
+    e = cp.set_list(cp.set_list(img, 'fm', 3, 'freq', '101.1'), 'fm', 3, 'name', 'Music')
+    assert e[0x4CD00 + 72:0x4CD05 + 72] == struct.pack('<I', 101_100_000) + b'\0' and cp.lists(e)['fm']['rows'][3]['freq'] == '101.1'
+    c = cp.set_list(e, 'fm', 3, 'freq', ''); assert c[0x4CD48:0x4CD4D] == b'\xff' * 4 + b'\0' and c[0x4CD4D:0x4CD5D] == bytes(16)
+    for v in ('75.9', '108.05', '101.12'):
+        try: cp.set_list(img, 'fm', 0, 'freq', v); raise AssertionError(v)
+        except ValueError: pass
+    try: cp.set_list(img, 'fm', 0, 'name', 'x'); raise AssertionError('name without frequency')
+    except ValueError: pass
+    # an edit in block 0 keeps the radio's own bytes there (0x0000 must stay the model code)
+    cur = bytearray(img); cur[0] = 0x02
+    m = cp.merge(0, img[:256], e[:256] if False else cp.set_list(img, 'dtmf', 1, 'code', '1')[:256], bytes(cur[:256]))
+    assert m[0] == 0x02 and m[0x50] == ord('1')
+
+
+def test_special_channels():
+    img = bytearray(blank())
+    put(img, 1131, '', 144090000); img[cp.FLAGS + 4 * 1131:cp.FLAGS + 4 * 1132] = bytes([0, 0xFF, 0x22, 0xFF])
+    img[cp.CALL_NAMES:cp.CALL_NAMES + 16] = b'Call VHF (FM)'.ljust(16, b'\0')
+    put(img, 1101, 'WX  1', 162550000); img[cp.FLAGS + 4 * 1101 + 2] = 0x20
+    img = bytes(img)
+    d = cp.decode(img)
+    assert [c['label'] for c in d['special']][:3] == ['L0', 'U0', 'L1'] and len(d['channels']) == 0
+    call = next(c for c in d['special'] if c['n'] == 1131); assert call['name'] == 'Call VHF (FM)' and call['label'] == 'Call 144 FM'
+    assert any(c['n'] == 1101 and not c.get('empty') for c in d['special'])
+    # a scan limit: new record with the scan group byte, no name needed
+    e = cp.edit(img, 1000, dict(mode='FM', name='', freq='144.000'))
+    assert e[cp.FLAGS + 4000:cp.FLAGS + 4004] == bytes([0, 0, 0x1E, 0xFF]) and cp.channel(e, 1000)['freq'] == 144_000_000
+    assert cp.changed(img, e) == [1000] and cp.channel(cp.edit(e, 1000, None), 1000) is None
+    # a call channel: its name goes to 0x14700, its flag bytes stay, it cannot be deleted
+    e = cp.edit(img, 1131, dict(mode='FM', name='Simplex Call', freq='146.52'))
+    assert e[cp.CALL_NAMES:cp.CALL_NAMES + 16] == b'Simplex Call'.ljust(16, b'\0') and e[cp.NAMES + 16 * 1131:][:16] == img[cp.NAMES + 16 * 1131:][:16]
+    assert e[cp.FLAGS + 4 * 1131:cp.FLAGS + 4 * 1132] == bytes([0, 0xFF, 0x22, 0xFF]) and cp.changed(img, e) == [1131]
+    for n, s in ((1131, None), (1101, dict(mode='FM', name='X', freq='162.4')), (1137, dict(mode='FM', name='X', freq='146.52'))):
+        try: cp.edit(img, n, s); raise AssertionError(n)
+        except ValueError: pass
+    # an ordinary channel can't be put into the scan group
+    e = cp.edit(img, 5, dict(mode='FM', name='A', freq='146.52', group=29)); assert e[cp.FLAGS + 22] == 29
+
+
+def dstar_blank():
+    img = bytearray(blank())
+    for i in range(cp.RPT_N):
+        img[cp.rpt_addr(i):cp.rpt_addr(i) + 0x50] = cp.RPT_FREE
+    for i in range(cp.CSL_N):
+        img[cp.csl_addr(i):cp.csl_addr(i) + 0x40] = cp.CSL_FREE
+    img[cp.RPT_HT:cp.RPT_HT + 8] = b'\xff' * 8
+    img[0x4A000:0x4A010] = b'Europe'.ljust(16, b'\0'); img[0x4A100 + 16 * 3:0x4A100 + 16 * 4] = b'Deutschland'.ljust(16, b'\0')
+    img[0x4AB00 + 16 * 7:0x4AB00 + 16 * 8] = b'Bayern'.ljust(16, b'\0')
+    return bytes(img)
+
+
+def test_dstar_lists():
+    img = dstar_blank()
+    assert cp.dstar_lists(img)['repeaters'] == [] and cp.dstar_lists(img)['callsigns'] == []
+    rp = dict(name='M\u00fcnchen', sub='Olympiaturm', call='db0abc b', gw='DB0ABC G', freq='439.4125', duplex=1, offset='9.4',
+              acc=2, lat='48 10.4630 N', lon='11 33.2950 E', utc=4, continent=0, country=3, area=7)
+    e = cp.set_repeater(img, None, rp)
+    e = cp.set_repeater(e, None, dict(rp, call='DB0XYZ C', freq='1298.150', lat='-33.8688', lon='151.2093'))
+    L = cp.dstar_lists(e)['repeaters']
+    assert [r['call'] for r in L] == ['DB0ABC B', 'DB0XYZ C'] and L[0]['name'] == 'M\u00fcnchen' and L[1]['freq'] == 1_298_150_000
+    assert L[0]['lat'] == '48 10.4630 N' and L[1]['lat'].endswith('S') and L[1]['lon'].endswith('E') and L[0]['utc'] == 4
+    a = cp.rpt_addr(0); assert e[a:a + 16] == 'M\u00fcnchen'.encode('latin1').ljust(16, b'\0') and e[a + 0x4B] == 0xEE
+    assert e[cp.RPT_HT:cp.RPT_HT + 4] == bytes([0, 0, 1, 0])
+    for bad in (dict(rp, call=''), dict(rp, country=4), dict(rp, lat='91 00.0000 N'), dict(rp, freq='1300.1')):
+        try: cp.set_repeater(img, None, bad); raise AssertionError(bad)
+        except ValueError: pass
+    m = cp.list_move(e, 'rpt', 1, -1); assert [r['call'] for r in cp.dstar_lists(m)['repeaters']] == ['DB0XYZ C', 'DB0ABC B']
+    d = cp.list_delete(m, 'rpt', 1); assert [r['i'] for r in cp.dstar_lists(d)['repeaters']] == [0]
+    assert d[cp.rpt_addr(1):cp.rpt_addr(1) + 0x50] == cp.RPT_FREE
+    d2 = cp.set_repeater(d, None, dict(rp, call='DB0NEW A')); assert [r['i'] for r in cp.dstar_lists(d2)['repeaters']] == [0, 1]
+    # callsign list: unique, non-blank calls; order is link order
+    c = cp.set_callsign(img, None, dict(name='Echo', call='ref001el', comment='Echo test'))
+    c = cp.set_callsign(c, None, dict(name='Unlink', call='       U', comment=''))
+    assert [x['call'] for x in cp.dstar_lists(c)['callsigns']] == ['REF001EL', 'U'.rjust(8)]
+    for bad in (dict(name='x', call='REF001EL'), dict(name='x', call='  ')):
+        try: cp.set_callsign(c, None, bad); raise AssertionError(bad)
+        except ValueError: pass
+    cp.check(c)
+    # a broken chain is never written, and the head/tail block goes last
+    broken = bytearray(c); broken[cp.csl_addr(0) + 0x3E:cp.csl_addr(0) + 0x40] = b'\x00\x00'      # loops to itself
+    try: cp.blocks(img, bytes(broken)); raise AssertionError('loop written')
+    except ValueError: pass
+    loose = bytearray(c); loose[cp.csl_addr(5) + 0x3B] = 0                                    # in use but not linked
+    try: cp.blocks(img, bytes(loose)); raise AssertionError('unlinked entry written')
+    except ValueError: pass
+    both = cp.set_callsign(cp.set_group(d2, 1, 'Test'), None, dict(name='E', call='REF001EL'))
+    w = cp.blocks(img, both); assert w[-1] == cp.RPT_HT & ~255 and cp.GROUP_NAMES in w, [hex(x) for x in w]
+    # the factory data round-trips: every entry saved unchanged keeps its bytes
+    for r in cp.dstar_lists(d2)['repeaters']:
+        f = dict(r, freq=f'{r["freq"] / 1e6:.6f}', offset=f'{r["offset"] / 1e6:.6f}')
+        assert cp.set_repeater(d2, r['i'], f) == d2
+
+
+def test_areas_safe():
+    """the editor never writes the parts that make the radio reset, the calibration, Bluetooth secrets or the linked
+    lists (research/codeplug_map.md, write hazards)"""
+    never = [(0x0000, 0x0040), (0x0300, 0x0400), (0x15000, 0x15100), (0x1C000, 0x25000), (0x493F8, 0x4A000),
+             (0x4D000, 0x4E000), (0x4E000, 0x4E400), (0x4FF00, 0x50000)]
+    for a, b, _ in cp.AREAS:
+        for x, y in never:
+            assert b <= x or a >= y, (hex(a), hex(b), hex(x))
 
 
 def test_commands():

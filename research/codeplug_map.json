@@ -1,0 +1,2691 @@
+{
+ "firmware": "TH-D74 V1.11",
+ "region": "settings memory 0x00000..0x4FFFF (RAM mirror 0xC0C00000+addr)",
+ "conventions": "little-endian; text = ASCII NUL padded unless noted; confidence H/M/L",
+ "structures": [
+  {
+   "name": "model_byte",
+   "addr": 0,
+   "count": 1,
+   "stride": 1,
+   "confidence": "H",
+   "empty": "-",
+   "fields": [
+    {
+     "name": "model",
+     "off": 0,
+     "len": 1,
+     "enc": "u8",
+     "range": "must equal c0027a00(); mismatch -> full reset"
+    }
+   ],
+   "notes": "never write"
+  },
+  {
+   "name": "dtmf_memories",
+   "addr": 64,
+   "count": 10,
+   "stride": 16,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "code",
+     "off": 0,
+     "len": 16,
+     "enc": "ascii '0123456789ABCD*# ', NUL padded",
+     "range": ""
+    },
+    {
+     "name": "name",
+     "off": 192,
+     "len": 16,
+     "enc": "ascii NUL padded, at 0x100+16n",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "table 0xC0052B94 {code addr, name addr, u16 code len, u16 name len}: code at 0x40+16n, name at 0x100+16n (name setter c0052b60 writes the 2nd address; c0062df4/c0062e10 read the code at the 1st). Memory 0's code holds stray bytes on the tested radio, shown by the radio as symbols. Checked on the radio 2026-12-18."
+  },
+  {
+   "name": "echolink_memories",
+   "addr": 512,
+   "count": 10,
+   "stride": 8,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "code",
+     "off": 0,
+     "len": 8,
+     "enc": "ascii '0123456789ABCD*#', NUL padded",
+     "range": ""
+    },
+    {
+     "name": "name",
+     "off": 80,
+     "len": 8,
+     "enc": "ascii NUL padded, at 0x250+8n",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "table 0xC0052B94 entries 10..19: code at 0x200+8n, name at 0x250+8n"
+  },
+  {
+   "name": "dstar_my_callsigns",
+   "addr": 689,
+   "count": 6,
+   "stride": 12,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "call",
+     "off": 0,
+     "len": 8,
+     "enc": "ascii",
+     "range": ""
+    },
+    {
+     "name": "ext",
+     "off": 8,
+     "len": 4,
+     "enc": "ascii",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "selector byte 0x2B0 (0..5); table 0xC003B0A0"
+  },
+  {
+   "name": "operating_state",
+   "addr": 768,
+   "count": 1,
+   "stride": 184,
+   "confidence": "M",
+   "empty": "-",
+   "fields": [
+    {
+     "name": "working_record_A",
+     "off": 0,
+     "len": 40,
+     "enc": "record",
+     "range": ""
+    },
+    {
+     "name": "working_record_B",
+     "off": 40,
+     "len": 40,
+     "enc": "record",
+     "range": ""
+    },
+    {
+     "name": "mem_ch_A",
+     "off": 80,
+     "len": 2,
+     "enc": "u16",
+     "range": ""
+    },
+    {
+     "name": "mode_A",
+     "off": 83,
+     "len": 1,
+     "enc": "u8",
+     "range": "0 VFO,1 MR,2 DR (M)"
+    },
+    {
+     "name": "vfo_idx_A",
+     "off": 84,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..12"
+    },
+    {
+     "name": "mem_ch_B",
+     "off": 96,
+     "len": 2,
+     "enc": "u16",
+     "range": ""
+    },
+    {
+     "name": "mode_B",
+     "off": 99,
+     "len": 1,
+     "enc": "u8",
+     "range": ""
+    },
+    {
+     "name": "vfo_idx_B",
+     "off": 100,
+     "len": 1,
+     "enc": "u8",
+     "range": ""
+    },
+    {
+     "name": "menu_item",
+     "off": 140,
+     "len": 2,
+     "enc": "u16",
+     "range": "current menu item"
+    }
+   ],
+   "notes": "runtime state, RAM 0xC235AB20, c001cee0/c001cf9c. Not codeplug."
+  },
+  {
+   "name": "vfos",
+   "addr": 1024,
+   "count": 13,
+   "stride": null,
+   "record_size": 40,
+   "addr_list": [
+    1024,
+    1072,
+    1120,
+    1168,
+    1216,
+    1280,
+    1328,
+    1376,
+    1424,
+    1472,
+    1536,
+    1584,
+    1632
+   ],
+   "fields": [
+    {
+     "name": "rx_freq",
+     "off": 0,
+     "len": 4,
+     "enc": "u32 LE Hz",
+     "range": "0xFFFFFFFF = empty"
+    },
+    {
+     "name": "offset_or_tx_freq",
+     "off": 4,
+     "len": 4,
+     "enc": "u32 LE Hz",
+     "range": "TX freq when odd split (byte10 bit2)"
+    },
+    {
+     "name": "step",
+     "off": 8,
+     "len": 1,
+     "enc": "bits4-7 step idx",
+     "range": "5,6.25,8.33,9,10,12.5,15,20,25,30,50,100 kHz"
+    },
+    {
+     "name": "tx_step",
+     "off": 8,
+     "len": 1,
+     "enc": "bits0-3 step idx",
+     "range": "ME p5"
+    },
+    {
+     "name": "mode",
+     "off": 9,
+     "len": 1,
+     "enc": "bits4-7",
+     "range": "0 FM,1 DV,2 AM,3 LSB,4 USB,5 CW,6 NFM,7 DR"
+    },
+    {
+     "name": "narrow?",
+     "off": 9,
+     "len": 1,
+     "enc": "bit3",
+     "range": "L: editor sets for NFM"
+    },
+    {
+     "name": "fine_mode",
+     "off": 9,
+     "len": 1,
+     "enc": "bit2",
+     "range": "ME p7"
+    },
+    {
+     "name": "fine_step",
+     "off": 9,
+     "len": 1,
+     "enc": "bits0-1",
+     "range": "ME p8"
+    },
+    {
+     "name": "tone_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit7",
+     "range": ""
+    },
+    {
+     "name": "ctcss_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit6",
+     "range": ""
+    },
+    {
+     "name": "dcs_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit5",
+     "range": ""
+    },
+    {
+     "name": "cross_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit4",
+     "range": ""
+    },
+    {
+     "name": "reverse",
+     "off": 10,
+     "len": 1,
+     "enc": "bit3",
+     "range": ""
+    },
+    {
+     "name": "odd_split",
+     "off": 10,
+     "len": 1,
+     "enc": "bit2",
+     "range": ""
+    },
+    {
+     "name": "shift",
+     "off": 10,
+     "len": 1,
+     "enc": "bits0-1",
+     "range": "0 simplex,1 +,2 -"
+    },
+    {
+     "name": "tone_idx",
+     "off": 11,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..41"
+    },
+    {
+     "name": "ctcss_idx",
+     "off": 12,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..41"
+    },
+    {
+     "name": "dcs_idx",
+     "off": 13,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..103"
+    },
+    {
+     "name": "cross_type",
+     "off": 14,
+     "len": 1,
+     "enc": "bits4-5",
+     "range": "DCS/Off, Tone/DCS, DCS/CTCSS, Tone/CTCSS"
+    },
+    {
+     "name": "unknown14",
+     "off": 14,
+     "len": 1,
+     "enc": "bits2-3",
+     "range": "L: 0b11 analog / 0b10 digital observed"
+    },
+    {
+     "name": "dv_squelch_type",
+     "off": 14,
+     "len": 1,
+     "enc": "bits0-1",
+     "range": "ME p21"
+    },
+    {
+     "name": "ur_call",
+     "off": 15,
+     "len": 8,
+     "enc": "ascii NUL/space padded",
+     "range": ""
+    },
+    {
+     "name": "rpt1",
+     "off": 23,
+     "len": 8,
+     "enc": "ascii 7+module",
+     "range": ""
+    },
+    {
+     "name": "rpt2",
+     "off": 31,
+     "len": 8,
+     "enc": "ascii 7+G",
+     "range": ""
+    },
+    {
+     "name": "dv_code",
+     "off": 39,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..99 (ME p22)"
+    }
+   ],
+   "empty": "rx_freq 0xFFFFFFFF",
+   "confidence": "H",
+   "notes": "band-range VFO k = 0 A144,1 A220,2 A430,3 B LF/MF,4 B HF,5 B 50,6 B FMbc,7 B Air,8 B 144,9 B 174-216,10 B 216-410,11 B 430,12 B 470+ (table 0xC0163450, c00132d8/c001327a). Gaps between records = stale."
+  },
+  {
+   "name": "dr_record",
+   "addr": 1680,
+   "count": 1,
+   "stride": 40,
+   "fields": [
+    {
+     "name": "rx_freq",
+     "off": 0,
+     "len": 4,
+     "enc": "u32 LE Hz",
+     "range": "0xFFFFFFFF = empty"
+    },
+    {
+     "name": "offset_or_tx_freq",
+     "off": 4,
+     "len": 4,
+     "enc": "u32 LE Hz",
+     "range": "TX freq when odd split (byte10 bit2)"
+    },
+    {
+     "name": "step",
+     "off": 8,
+     "len": 1,
+     "enc": "bits4-7 step idx",
+     "range": "5,6.25,8.33,9,10,12.5,15,20,25,30,50,100 kHz"
+    },
+    {
+     "name": "tx_step",
+     "off": 8,
+     "len": 1,
+     "enc": "bits0-3 step idx",
+     "range": "ME p5"
+    },
+    {
+     "name": "mode",
+     "off": 9,
+     "len": 1,
+     "enc": "bits4-7",
+     "range": "0 FM,1 DV,2 AM,3 LSB,4 USB,5 CW,6 NFM,7 DR"
+    },
+    {
+     "name": "narrow?",
+     "off": 9,
+     "len": 1,
+     "enc": "bit3",
+     "range": "L: editor sets for NFM"
+    },
+    {
+     "name": "fine_mode",
+     "off": 9,
+     "len": 1,
+     "enc": "bit2",
+     "range": "ME p7"
+    },
+    {
+     "name": "fine_step",
+     "off": 9,
+     "len": 1,
+     "enc": "bits0-1",
+     "range": "ME p8"
+    },
+    {
+     "name": "tone_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit7",
+     "range": ""
+    },
+    {
+     "name": "ctcss_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit6",
+     "range": ""
+    },
+    {
+     "name": "dcs_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit5",
+     "range": ""
+    },
+    {
+     "name": "cross_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit4",
+     "range": ""
+    },
+    {
+     "name": "reverse",
+     "off": 10,
+     "len": 1,
+     "enc": "bit3",
+     "range": ""
+    },
+    {
+     "name": "odd_split",
+     "off": 10,
+     "len": 1,
+     "enc": "bit2",
+     "range": ""
+    },
+    {
+     "name": "shift",
+     "off": 10,
+     "len": 1,
+     "enc": "bits0-1",
+     "range": "0 simplex,1 +,2 -"
+    },
+    {
+     "name": "tone_idx",
+     "off": 11,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..41"
+    },
+    {
+     "name": "ctcss_idx",
+     "off": 12,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..41"
+    },
+    {
+     "name": "dcs_idx",
+     "off": 13,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..103"
+    },
+    {
+     "name": "cross_type",
+     "off": 14,
+     "len": 1,
+     "enc": "bits4-5",
+     "range": "DCS/Off, Tone/DCS, DCS/CTCSS, Tone/CTCSS"
+    },
+    {
+     "name": "unknown14",
+     "off": 14,
+     "len": 1,
+     "enc": "bits2-3",
+     "range": "L: 0b11 analog / 0b10 digital observed"
+    },
+    {
+     "name": "dv_squelch_type",
+     "off": 14,
+     "len": 1,
+     "enc": "bits0-1",
+     "range": "ME p21"
+    },
+    {
+     "name": "ur_call",
+     "off": 15,
+     "len": 8,
+     "enc": "ascii NUL/space padded",
+     "range": ""
+    },
+    {
+     "name": "rpt1",
+     "off": 23,
+     "len": 8,
+     "enc": "ascii 7+module",
+     "range": ""
+    },
+    {
+     "name": "rpt2",
+     "off": 31,
+     "len": 8,
+     "enc": "ascii 7+G",
+     "range": ""
+    },
+    {
+     "name": "dv_code",
+     "off": 39,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..99 (ME p22)"
+    }
+   ],
+   "confidence": "M",
+   "empty": "-",
+   "notes": "DR-mode working channel (c0013300/c0013310); default 144.000 DR"
+  },
+  {
+   "name": "bandB_subrange_table",
+   "addr": 1792,
+   "count": 39,
+   "stride": 2,
+   "confidence": "L",
+   "fields": [
+    {
+     "name": "value",
+     "off": 0,
+     "len": 1,
+     "enc": "u8",
+     "range": "remembered step/filter? (L)"
+    },
+    {
+     "name": "mode",
+     "off": 1,
+     "len": 1,
+     "enc": "u8",
+     "range": "remembered mode, 7 = keep"
+    }
+   ],
+   "empty": "-",
+   "notes": "c0012000/c001201c, index c0024898; defaults ROM 0xC013EE78 + 0x4E*market"
+  },
+  {
+   "name": "programmable_vfo_limits_A",
+   "addr": 1872,
+   "count": 3,
+   "stride": 8,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "lower",
+     "off": 0,
+     "len": 4,
+     "enc": "u32 Hz",
+     "range": ""
+    },
+    {
+     "name": "upper",
+     "off": 4,
+     "len": 4,
+     "enc": "u32 Hz",
+     "range": ""
+    }
+   ],
+   "empty": "-",
+   "notes": "144 / 220 / 430 band A; defaults 136-174, 216-260, 410-470 MHz; c0011b8c/c0011b9c (menu 100)"
+  },
+  {
+   "name": "memory_group_link",
+   "addr": 4256,
+   "count": 30,
+   "stride": 1,
+   "confidence": "M",
+   "fields": [
+    {
+     "name": "group",
+     "off": 0,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..29; >29 (0xFF) = none"
+    }
+   ],
+   "empty": "0xFF",
+   "notes": "c0024534/c006bf44 (menu 203)"
+  },
+  {
+   "name": "power_on_message",
+   "addr": 4288,
+   "count": 1,
+   "stride": 16,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 16,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "editor id 1"
+  },
+  {
+   "name": "bluetooth_device_name",
+   "addr": 4304,
+   "count": 1,
+   "stride": 19,
+   "confidence": "M",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 19,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "empty -> TH-D74; c00a07ac"
+  },
+  {
+   "name": "aprs_my_position",
+   "addr": 4384,
+   "count": 5,
+   "stride": 32,
+   "confidence": "M",
+   "fields": [
+    {
+     "name": "unknown",
+     "off": 0,
+     "len": 4,
+     "enc": "u32",
+     "range": ""
+    },
+    {
+     "name": "lat_deg",
+     "off": 4,
+     "len": 1,
+     "enc": "u8",
+     "range": ""
+    },
+    {
+     "name": "lat_min",
+     "off": 5,
+     "len": 1,
+     "enc": "u8",
+     "range": ""
+    },
+    {
+     "name": "lat_frac",
+     "off": 6,
+     "len": 2,
+     "enc": "u16",
+     "range": ""
+    },
+    {
+     "name": "lon_deg",
+     "off": 8,
+     "len": 1,
+     "enc": "u8",
+     "range": ""
+    },
+    {
+     "name": "lon_min",
+     "off": 9,
+     "len": 1,
+     "enc": "u8",
+     "range": ""
+    },
+    {
+     "name": "lon_frac",
+     "off": 10,
+     "len": 2,
+     "enc": "u16",
+     "range": ""
+    },
+    {
+     "name": "flags",
+     "off": 12,
+     "len": 1,
+     "enc": "bits0-4",
+     "range": "hemisphere etc (L)"
+    },
+    {
+     "name": "name",
+     "off": 14,
+     "len": 8,
+     "enc": "ascii",
+     "range": ""
+    }
+   ],
+   "empty": "zeros",
+   "notes": "c005ba28/c005c2f8/c00376c8/c0037640; selector 0x11C0 (GPS / 1..5)"
+  },
+  {
+   "name": "aprs_my_callsign",
+   "addr": 4608,
+   "count": 1,
+   "stride": 9,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 9,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "6 chars at 0x1200 + 3 (SSID) at 0x1206"
+  },
+  {
+   "name": "aprs_status_texts",
+   "addr": 4656,
+   "count": 5,
+   "stride": null,
+   "confidence": "H",
+   "addr_list": [
+    4656,
+    4704,
+    4752,
+    4800,
+    4864
+   ],
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 42,
+     "enc": "ascii NUL padded",
+     "range": ""
+    },
+    {
+     "name": "tx_rate",
+     "off": 42,
+     "len": 1,
+     "enc": "u8",
+     "range": "0 off,1..8 = 1/1..1/8 (M)"
+    }
+   ],
+   "empty": "00",
+   "notes": "table 0xC00A67D8 {menu item, rate addr, text addr}; rate at text+0x2A"
+  },
+  {
+   "name": "aprs_path_abbr",
+   "addr": 4986,
+   "count": 1,
+   "stride": 5,
+   "confidence": "M",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 5,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "editor id 24"
+  },
+  {
+   "name": "aprs_path_others1",
+   "addr": 4992,
+   "count": 1,
+   "stride": 79,
+   "confidence": "M",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 79,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "editor id 21"
+  },
+  {
+   "name": "aprs_path_others2",
+   "addr": 5071,
+   "count": 1,
+   "stride": 29,
+   "confidence": "L",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 29,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "editor id 22"
+  },
+  {
+   "name": "aprs_path_others3",
+   "addr": 5120,
+   "count": 1,
+   "stride": 29,
+   "confidence": "L",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 29,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "editor id 23"
+  },
+  {
+   "name": "aprs_altnet",
+   "addr": 5217,
+   "count": 1,
+   "stride": 6,
+   "confidence": "L",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 6,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "editor id 13"
+  },
+  {
+   "name": "aprs_reply_text",
+   "addr": 5298,
+   "count": 1,
+   "stride": 67,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 67,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "max 50 chars, editor id 16 (menu 564)"
+  },
+  {
+   "name": "aprs_reply_to",
+   "addr": 5365,
+   "count": 1,
+   "stride": 9,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 9,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "menu 562"
+  },
+  {
+   "name": "aprs_user_phrases",
+   "addr": 5376,
+   "count": 20,
+   "stride": 32,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 32,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "table 0xC00A58F0, editor id 14"
+  },
+  {
+   "name": "aprs_msg_group_codes",
+   "addr": 6144,
+   "count": 1,
+   "stride": 59,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 59,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "6 x 9, comma separated (menu 584)"
+  },
+  {
+   "name": "aprs_bulletin_group_codes",
+   "addr": 6203,
+   "count": 1,
+   "stride": 35,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 35,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "6 x 5, comma separated (menu 585)"
+  },
+  {
+   "name": "aprs_special_call",
+   "addr": 6240,
+   "count": 1,
+   "stride": 9,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 9,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "menu 572"
+  },
+  {
+   "name": "navitra_group_code",
+   "addr": 6258,
+   "count": 1,
+   "stride": 3,
+   "confidence": "M",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 3,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "J models"
+  },
+  {
+   "name": "navitra_messages",
+   "addr": 6261,
+   "count": 5,
+   "stride": 20,
+   "confidence": "M",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 20,
+     "enc": "ascii",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "J models; table 0xC00A5940"
+  },
+  {
+   "name": "aprs_objects",
+   "addr": 6400,
+   "count": 3,
+   "stride": 64,
+   "confidence": "M",
+   "fields": [
+    {
+     "name": "lat",
+     "off": 0,
+     "len": 4,
+     "enc": "deg,min,u16",
+     "range": ""
+    },
+    {
+     "name": "lon",
+     "off": 4,
+     "len": 4,
+     "enc": "deg,min,u16",
+     "range": ""
+    },
+    {
+     "name": "flags",
+     "off": 8,
+     "len": 1,
+     "enc": "u8",
+     "range": "default 0x0B"
+    },
+    {
+     "name": "name",
+     "off": 9,
+     "len": 9,
+     "enc": "ascii",
+     "range": ""
+    },
+    {
+     "name": "type_method",
+     "off": 19,
+     "len": 1,
+     "enc": "u8",
+     "range": "default 1"
+    },
+    {
+     "name": "symbol",
+     "off": 20,
+     "len": 2,
+     "enc": "ascii",
+     "range": "default /E"
+    },
+    {
+     "name": "comment",
+     "off": 22,
+     "len": 42,
+     "enc": "ascii",
+     "range": ""
+    }
+   ],
+   "empty": "name 00",
+   "notes": "c0088a84/c0088ab4/c0088dfa, c004caa6..c004cbdc; editor ids 25/26"
+  },
+  {
+   "name": "dstar_tx_messages",
+   "addr": 6753,
+   "count": 5,
+   "stride": 20,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "text",
+     "off": 0,
+     "len": 20,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "00",
+   "notes": "selector 0x1A60 (0 off, 1..5); table 0xC003B0FC"
+  },
+  {
+   "name": "memory_flags",
+   "addr": 8192,
+   "count": 1137,
+   "stride": 4,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "band",
+     "off": 0,
+     "len": 1,
+     "enc": "u8",
+     "range": "0xFF empty; band-range index 0..12 (see vfos)"
+    },
+    {
+     "name": "lockout",
+     "off": 1,
+     "len": 1,
+     "enc": "bit0",
+     "range": "0xFF on absent WX/T channels"
+    },
+    {
+     "name": "group",
+     "off": 2,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..29; 0x1E scan-limit, 0x1F priority, 0x20 WX, 0x21 T(J), 0x22 call"
+    },
+    {
+     "name": "unknown",
+     "off": 3,
+     "len": 1,
+     "enc": "u8",
+     "range": "FF or 00, no reader found"
+    }
+   ],
+   "empty": "byte0 == 0xFF",
+   "notes": "index: 0-999 memories; 1000+2k=Lk,1001+2k=Uk (k<50); 1100 priority; 1101-1130 WX A01-A10 (K) / T01-T30 (J); 1131 144FM,1132 144DV,1133 220FM,1134 220DV,1135 430FM,1136 430DV. 0x31C4-0x31FF FF. c001eb9e/c001d820"
+  },
+  {
+   "name": "memory_records",
+   "addr": 16384,
+   "count": 1137,
+   "stride": null,
+   "record_size": 40,
+   "addr_formula": "0x4000 + (n//6)*0x100 + (n%6)*0x28; last 16 B of each 0x100 block unused (FF)",
+   "fields": [
+    {
+     "name": "rx_freq",
+     "off": 0,
+     "len": 4,
+     "enc": "u32 LE Hz",
+     "range": "0xFFFFFFFF = empty"
+    },
+    {
+     "name": "offset_or_tx_freq",
+     "off": 4,
+     "len": 4,
+     "enc": "u32 LE Hz",
+     "range": "TX freq when odd split (byte10 bit2)"
+    },
+    {
+     "name": "step",
+     "off": 8,
+     "len": 1,
+     "enc": "bits4-7 step idx",
+     "range": "5,6.25,8.33,9,10,12.5,15,20,25,30,50,100 kHz"
+    },
+    {
+     "name": "tx_step",
+     "off": 8,
+     "len": 1,
+     "enc": "bits0-3 step idx",
+     "range": "ME p5"
+    },
+    {
+     "name": "mode",
+     "off": 9,
+     "len": 1,
+     "enc": "bits4-7",
+     "range": "0 FM,1 DV,2 AM,3 LSB,4 USB,5 CW,6 NFM,7 DR"
+    },
+    {
+     "name": "narrow?",
+     "off": 9,
+     "len": 1,
+     "enc": "bit3",
+     "range": "L: editor sets for NFM"
+    },
+    {
+     "name": "fine_mode",
+     "off": 9,
+     "len": 1,
+     "enc": "bit2",
+     "range": "ME p7"
+    },
+    {
+     "name": "fine_step",
+     "off": 9,
+     "len": 1,
+     "enc": "bits0-1",
+     "range": "ME p8"
+    },
+    {
+     "name": "tone_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit7",
+     "range": ""
+    },
+    {
+     "name": "ctcss_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit6",
+     "range": ""
+    },
+    {
+     "name": "dcs_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit5",
+     "range": ""
+    },
+    {
+     "name": "cross_on",
+     "off": 10,
+     "len": 1,
+     "enc": "bit4",
+     "range": ""
+    },
+    {
+     "name": "reverse",
+     "off": 10,
+     "len": 1,
+     "enc": "bit3",
+     "range": ""
+    },
+    {
+     "name": "odd_split",
+     "off": 10,
+     "len": 1,
+     "enc": "bit2",
+     "range": ""
+    },
+    {
+     "name": "shift",
+     "off": 10,
+     "len": 1,
+     "enc": "bits0-1",
+     "range": "0 simplex,1 +,2 -"
+    },
+    {
+     "name": "tone_idx",
+     "off": 11,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..41"
+    },
+    {
+     "name": "ctcss_idx",
+     "off": 12,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..41"
+    },
+    {
+     "name": "dcs_idx",
+     "off": 13,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..103"
+    },
+    {
+     "name": "cross_type",
+     "off": 14,
+     "len": 1,
+     "enc": "bits4-5",
+     "range": "DCS/Off, Tone/DCS, DCS/CTCSS, Tone/CTCSS"
+    },
+    {
+     "name": "unknown14",
+     "off": 14,
+     "len": 1,
+     "enc": "bits2-3",
+     "range": "L: 0b11 analog / 0b10 digital observed"
+    },
+    {
+     "name": "dv_squelch_type",
+     "off": 14,
+     "len": 1,
+     "enc": "bits0-1",
+     "range": "ME p21"
+    },
+    {
+     "name": "ur_call",
+     "off": 15,
+     "len": 8,
+     "enc": "ascii NUL/space padded",
+     "range": ""
+    },
+    {
+     "name": "rpt1",
+     "off": 23,
+     "len": 8,
+     "enc": "ascii 7+module",
+     "range": ""
+    },
+    {
+     "name": "rpt2",
+     "off": 31,
+     "len": 8,
+     "enc": "ascii 7+G",
+     "range": ""
+    },
+    {
+     "name": "dv_code",
+     "off": 39,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..99 (ME p22)"
+    }
+   ],
+   "empty": "rx_freq == 0xFFFFFFFF (and flag byte0 0xFF)",
+   "confidence": "H",
+   "notes": "same index as memory_flags. c001ebb2/c001ec50; CAT ME c0029ec8"
+  },
+  {
+   "name": "memory_names",
+   "addr": 65536,
+   "count": 1131,
+   "stride": 16,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 16,
+     "enc": "ascii NUL padded",
+     "range": ""
+    }
+   ],
+   "empty": "all 00",
+   "notes": "index as memory_flags (0..1130); 1131..1135 slots unused (call names at 0x14700). c0035c7c/c001ecc0"
+  },
+  {
+   "name": "call_channel_names",
+   "addr": 83712,
+   "count": 6,
+   "stride": 16,
+   "confidence": "H",
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 16,
+     "enc": "ascii NUL padded",
+     "range": "factory \"Call VHF (FM)\"..\"Call UHF (DV)\""
+    }
+   ],
+   "empty": "first byte 00",
+   "notes": "k -> channel 1131+k (144FM,144DV,220FM,220DV,430FM,430DV); tables 0xC003608C (K/E) / 0xC00360D4 (J: k=0,1,4,5) {u32 id 0x8000+k, u32 record addr, u32 name addr}; editable (string editor id 4, c003506c)"
+  },
+  {
+   "name": "memory_group_names",
+   "addr": 83968,
+   "count": 30,
+   "stride": 16,
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 16,
+     "enc": "ascii NUL-padded",
+     "range": "16 chars; first byte 0 = show default \"GRP-n\""
+    }
+   ],
+   "empty": "first byte 0x00 (firmware shows GRP-<n>)",
+   "confidence": "H",
+   "notes": "Group n (0..29) of memory flags byte [2]. Read c0034e0c, write c006076c (name editor). Factory init c004235c writes 0x14800..0x149EF from RAM c2213a00."
+  },
+  {
+   "name": "special_group_name",
+   "addr": 84448,
+   "count": 1,
+   "stride": 16,
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 16,
+     "enc": "ascii NUL-padded",
+     "range": "default \"Weather\" (K/E) or \"Train\" (J)"
+    }
+   ],
+   "empty": "first byte 0x00 -> firmware default",
+   "confidence": "H",
+   "notes": "One shared name for memory group 0x20 (WX channels, idx 1101..1110 in K) and 0x21 (J-market 30 extra channels, idx 1101..1130). c0034e0c/c006076c."
+  },
+  {
+   "name": "aprs_station_list_index",
+   "addr": 86016,
+   "count": 100,
+   "stride": 1,
+   "fields": [
+    {
+     "name": "slot",
+     "off": 0,
+     "len": 1,
+     "enc": "u8 record slot 0..99",
+     "range": "0xFF = end"
+    }
+   ],
+   "empty": "0xFF",
+   "confidence": "H",
+   "notes": "List position -> record slot; position 0 = newest. RAM c235a814 (+100..199 new-flags, RAM only). R c007c406 / W c007c3f6; insert c007c228; sort c007c70c. Runtime log."
+  },
+  {
+   "name": "aprs_message_list_index",
+   "addr": 86144,
+   "count": 100,
+   "stride": 1,
+   "fields": [
+    {
+     "name": "slot",
+     "off": 0,
+     "len": 1,
+     "enc": "u8 record slot 0..99",
+     "range": "0xFF = end"
+    }
+   ],
+   "empty": "0xFF",
+   "confidence": "H",
+   "notes": "Order index for records at 0x1C000 (RAM c235a748; +100.. new flags, +200 count, +0xC9/+0xCA counters, RAM only). R c007cc5c / W c007cc6a; insert c007c868. Runtime log."
+  },
+  {
+   "name": "aprs_tx_message_number",
+   "addr": 86244,
+   "count": 1,
+   "stride": 1,
+   "fields": [
+    {
+     "name": "msg_no",
+     "off": 0,
+     "len": 1,
+     "enc": "u8 0..99 (wraps)"
+    }
+   ],
+   "empty": "0xFF",
+   "confidence": "H",
+   "notes": "Next outgoing APRS message ID counter. W c007ca1a (from c007de88), R c007cf6e."
+  },
+  {
+   "name": "aprs_station_list",
+   "addr": 86272,
+   "count": 100,
+   "stride": 256,
+   "fields": [
+    {
+     "name": "callsign_or_object",
+     "off": 0,
+     "len": 9,
+     "enc": "ascii NUL-padded"
+    },
+    {
+     "name": "time",
+     "off": 9,
+     "len": 6,
+     "enc": "u8 Y(20xx) M D h m s"
+    },
+    {
+     "name": "unknown_0f",
+     "off": 15,
+     "len": 1,
+     "enc": "0xFF seen"
+    },
+    {
+     "name": "unknown_10",
+     "off": 16,
+     "len": 21,
+     "enc": "mixed; 0xFF/0x00 fill"
+    },
+    {
+     "name": "packet_type",
+     "off": 37,
+     "len": 1,
+     "enc": "u8 APRS data type 1..0x26 (5/0x16/0x19/0x1a = object/item)"
+    },
+    {
+     "name": "flags",
+     "off": 38,
+     "len": 1,
+     "enc": "bit7 shown as F"
+    },
+    {
+     "name": "symbol",
+     "off": 40,
+     "len": 2,
+     "enc": "table char + code char"
+    },
+    {
+     "name": "phg_or_data",
+     "off": 42,
+     "len": 4,
+     "enc": "ascii (e.g. PHG digits) or FF"
+    },
+    {
+     "name": "pos_flags",
+     "off": 47,
+     "len": 1,
+     "enc": "bits0-1 cleared for type 7"
+    },
+    {
+     "name": "lat",
+     "off": 48,
+     "len": 4,
+     "enc": "deg u8, min u8, u16 min/10000 (M)"
+    },
+    {
+     "name": "lon",
+     "off": 52,
+     "len": 4,
+     "enc": "deg u8, min u8, u16 min/10000 (M)"
+    },
+    {
+     "name": "comment",
+     "off": 56,
+     "len": 42,
+     "enc": "ascii 42"
+    },
+    {
+     "name": "path",
+     "off": 98,
+     "len": 63,
+     "enc": "7 x 9-byte calls (M)"
+    },
+    {
+     "name": "via_or_object_src",
+     "off": 161,
+     "len": 18,
+     "enc": "2 x 9-byte calls; +0xAA = originating station for objects"
+    },
+    {
+     "name": "end_marker",
+     "off": 179,
+     "len": 1,
+     "enc": "0xFF"
+    }
+   ],
+   "empty": "slot not referenced by 0x15000; factory template c0042434 (zeros + FF)",
+   "confidence": "M",
+   "notes": "Runtime received-station log (LIST key). Not codeplug: safe to blank (index all FF), do not edit fields. Fields after 0x25 are M/L."
+  },
+  {
+   "name": "aprs_message_list",
+   "addr": 114688,
+   "count": 100,
+   "stride": 128,
+   "fields": [
+    {
+     "name": "kind",
+     "off": 0,
+     "len": 1,
+     "enc": "enum",
+     "range": {
+      "0x19": "RX unread",
+      "0x1C": "RX read",
+      "0x1D": "TX",
+      "0xFF": "empty"
+     }
+    },
+    {
+     "name": "station",
+     "off": 1,
+     "len": 9,
+     "enc": "text",
+     "range": null
+    },
+    {
+     "name": "msg_id",
+     "off": 10,
+     "len": 8,
+     "enc": "text",
+     "range": null
+    },
+    {
+     "name": "state",
+     "off": 18,
+     "len": 1,
+     "enc": "u8",
+     "range": "TX: 1..5 retries, \"*\" acked; RX: type letter M/B/G"
+    },
+    {
+     "name": "time",
+     "off": 19,
+     "len": 5,
+     "enc": "YY MM DD hh mm binary",
+     "range": null
+    },
+    {
+     "name": "group",
+     "off": 24,
+     "len": 9,
+     "enc": "text",
+     "range": null
+    },
+    {
+     "name": "text",
+     "off": 33,
+     "len": 67,
+     "enc": "text NUL-terminated",
+     "range": null
+    }
+   ],
+   "empty": "kind=0xFF",
+   "confidence": "M",
+   "notes": "Runtime log. Index of slots newest-first at 0x15080 (100 B, 0xFF-terminated); next message number at 0x150E4 (see aprs_tx_message_number)."
+  },
+  {
+   "name": "dstar_tx_history",
+   "addr": 129792,
+   "count": 20,
+   "stride": 64,
+   "fields": [
+    {
+     "name": "used",
+     "off": 0,
+     "len": 1,
+     "enc": "u8",
+     "range": "0x7F used, 0xFF empty"
+    },
+    {
+     "name": "unknown_2",
+     "off": 2,
+     "len": 2,
+     "enc": "u16le",
+     "range": null
+    },
+    {
+     "name": "tx_freq",
+     "off": 4,
+     "len": 4,
+     "enc": "u32le Hz",
+     "range": null
+    },
+    {
+     "name": "my",
+     "off": 8,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": null
+    },
+    {
+     "name": "ur",
+     "off": 16,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": null
+    },
+    {
+     "name": "rpt1",
+     "off": 24,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": null
+    },
+    {
+     "name": "rpt2",
+     "off": 32,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": null
+    },
+    {
+     "name": "time",
+     "off": 40,
+     "len": 6,
+     "enc": "YY MM DD hh mm ss",
+     "range": null
+    },
+    {
+     "name": "freq",
+     "off": 46,
+     "len": 4,
+     "enc": "u32le Hz",
+     "range": null
+    },
+    {
+     "name": "offset",
+     "off": 50,
+     "len": 4,
+     "enc": "u32le Hz",
+     "range": null
+    },
+    {
+     "name": "rec8",
+     "off": 54,
+     "len": 1,
+     "enc": "copy of memory record byte 8",
+     "range": null
+    },
+    {
+     "name": "mode_shift",
+     "off": 55,
+     "len": 1,
+     "enc": "(rec[10]&0x0F)|(rec[9]&0xF0)",
+     "range": null
+    }
+   ],
+   "empty": "used=0xFF",
+   "confidence": "M",
+   "notes": "Runtime log; compacted (no gaps), one entry per UR."
+  },
+  {
+   "name": "dstar_rx_history",
+   "addr": 131072,
+   "count": 100,
+   "stride": 128,
+   "fields": [
+    {
+     "name": "used",
+     "off": 0,
+     "len": 1,
+     "enc": "u8",
+     "range": "0x7F used, 0xFF empty"
+    },
+    {
+     "name": "unknown_2",
+     "off": 2,
+     "len": 2,
+     "enc": "u16le",
+     "range": null
+    },
+    {
+     "name": "freq",
+     "off": 4,
+     "len": 4,
+     "enc": "u32le Hz",
+     "range": null
+    },
+    {
+     "name": "my",
+     "off": 8,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": null
+    },
+    {
+     "name": "my_ext",
+     "off": 16,
+     "len": 4,
+     "enc": "text",
+     "range": null
+    },
+    {
+     "name": "ur",
+     "off": 20,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": null
+    },
+    {
+     "name": "rpt1",
+     "off": 28,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": null
+    },
+    {
+     "name": "rpt2",
+     "off": 36,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": null
+    },
+    {
+     "name": "time",
+     "off": 44,
+     "len": 6,
+     "enc": "YY MM DD hh mm ss",
+     "range": null
+    },
+    {
+     "name": "message",
+     "off": 50,
+     "len": 20,
+     "enc": "text",
+     "range": null
+    },
+    {
+     "name": "flags",
+     "off": 70,
+     "len": 7,
+     "enc": "raw (unknown)",
+     "range": null
+    }
+   ],
+   "empty": "used=0xFF",
+   "confidence": "M",
+   "notes": "Runtime log; parallel to dstar_rx_history_gps."
+  },
+  {
+   "name": "dr_ur_recent",
+   "addr": 143872,
+   "count": 5,
+   "stride": 8,
+   "fields": [
+    {
+     "name": "callsign",
+     "off": 0,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": null
+    }
+   ],
+   "empty": "first byte 0x00",
+   "confidence": "M",
+   "notes": "Most recent first; runtime."
+  },
+  {
+   "name": "dstar_rx_history_gps",
+   "addr": 144384,
+   "count": 100,
+   "stride": 64,
+   "fields": [
+    {
+     "name": "altitude",
+     "off": 0,
+     "len": 4,
+     "enc": "u32le (default 0x000F4241)",
+     "range": null
+    },
+    {
+     "name": "lat",
+     "off": 4,
+     "len": 4,
+     "enc": "deg,min,u16 min*10000",
+     "range": null
+    },
+    {
+     "name": "lon",
+     "off": 8,
+     "len": 4,
+     "enc": "deg,min,u16 min*10000",
+     "range": null
+    },
+    {
+     "name": "course",
+     "off": 12,
+     "len": 2,
+     "enc": "u16le",
+     "range": "FFFF none"
+    },
+    {
+     "name": "speed",
+     "off": 14,
+     "len": 2,
+     "enc": "u16le",
+     "range": "FFFF none"
+    },
+    {
+     "name": "flags",
+     "off": 16,
+     "len": 1,
+     "enc": "bits",
+     "range": "bit5 South, bit4 West"
+    },
+    {
+     "name": "locator",
+     "off": 17,
+     "len": 6,
+     "enc": "text",
+     "range": null
+    },
+    {
+     "name": "date",
+     "off": 23,
+     "len": 3,
+     "enc": "raw (L)",
+     "range": null
+    },
+    {
+     "name": "time",
+     "off": 26,
+     "len": 3,
+     "enc": "raw (L)",
+     "range": null
+    },
+    {
+     "name": "gps_message",
+     "off": 29,
+     "len": 20,
+     "enc": "text",
+     "range": null
+    }
+   ],
+   "empty": "default 41 42 0F 00 + FF",
+   "confidence": "M",
+   "notes": "Runtime log."
+  },
+  {
+   "name": "callsign_list",
+   "addr": 151552,
+   "count": 300,
+   "stride": 64,
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 16,
+     "enc": "text",
+     "range": null
+    },
+    {
+     "name": "callsign",
+     "off": 16,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": "non-blank, unique"
+    },
+    {
+     "name": "comment",
+     "off": 24,
+     "len": 32,
+     "enc": "text",
+     "range": null
+    },
+    {
+     "name": "unknown_38",
+     "off": 56,
+     "len": 3,
+     "enc": "raw",
+     "range": "FFFFFF"
+    },
+    {
+     "name": "free",
+     "off": 59,
+     "len": 1,
+     "enc": "u8",
+     "range": "0x00 used, 0xFF free"
+    },
+    {
+     "name": "prev",
+     "off": 60,
+     "len": 2,
+     "enc": "u16le index",
+     "range": "0xFFFF=first"
+    },
+    {
+     "name": "next",
+     "off": 62,
+     "len": 2,
+     "enc": "u16le index",
+     "range": "0xFFFF=last"
+    }
+   ],
+   "empty": "0x00..0x3A = 00, 0x3B..0x3F = FF",
+   "confidence": "H",
+   "notes": "head u16 @0x493F4, tail u16 @0x493F6. A broken chain (link>299 or >300 steps) makes the firmware ERASE the whole list (c0082ff4)."
+  },
+  {
+   "name": "repeater_list",
+   "addr": 172032,
+   "count": 1500,
+   "stride": 80,
+   "addressing": "addr(n)=0x2A000+(n//3)*0x100+(n%3)*0x50 (16-byte pad at end of each block)",
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 16,
+     "enc": "text",
+     "range": null
+    },
+    {
+     "name": "sub_name",
+     "off": 16,
+     "len": 16,
+     "enc": "text",
+     "range": null
+    },
+    {
+     "name": "callsign",
+     "off": 32,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": "non-blank"
+    },
+    {
+     "name": "gateway",
+     "off": 40,
+     "len": 8,
+     "enc": "dstar_call",
+     "range": null
+    },
+    {
+     "name": "freq",
+     "off": 48,
+     "len": 4,
+     "enc": "u32le Hz",
+     "range": "!=0xFFFFFFFF"
+    },
+    {
+     "name": "offset",
+     "off": 52,
+     "len": 4,
+     "enc": "u32le Hz",
+     "range": "!=0xFFFFFFFF"
+    },
+    {
+     "name": "lat_deg",
+     "off": 56,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..90, 0xFF invalid"
+    },
+    {
+     "name": "lat_min",
+     "off": 57,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..59"
+    },
+    {
+     "name": "lat_min_frac",
+     "off": 58,
+     "len": 2,
+     "enc": "u16le minutes*10000",
+     "range": "0..9999"
+    },
+    {
+     "name": "lon_deg",
+     "off": 60,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..180"
+    },
+    {
+     "name": "lon_min",
+     "off": 61,
+     "len": 1,
+     "enc": "u8",
+     "range": "0..59"
+    },
+    {
+     "name": "lon_min_frac",
+     "off": 62,
+     "len": 2,
+     "enc": "u16le minutes*10000",
+     "range": "0..9999"
+    },
+    {
+     "name": "flags",
+     "off": 64,
+     "len": 1,
+     "enc": "bits",
+     "range": "bit2 South, bit3 West, others 1"
+    },
+    {
+     "name": "position_accuracy",
+     "off": 65,
+     "len": 1,
+     "enc": "enum",
+     "range": [
+      "Invalid",
+      "Approximate",
+      "Exact"
+     ]
+    },
+    {
+     "name": "utc_offset",
+     "off": 66,
+     "len": 1,
+     "enc": "u8 quarter-hours, 0x38=UTC+0",
+     "range": null
+    },
+    {
+     "name": "duplex",
+     "off": 67,
+     "len": 1,
+     "enc": "enum",
+     "range": {
+      "0": "Off",
+      "1": "Minus",
+      "2": "Plus"
+     }
+    },
+    {
+     "name": "unknown_44",
+     "off": 68,
+     "len": 2,
+     "enc": "raw",
+     "range": "FFFF"
+    },
+    {
+     "name": "continent",
+     "off": 70,
+     "len": 1,
+     "enc": "u8 index -> 0x4A000",
+     "range": "0..5"
+    },
+    {
+     "name": "country",
+     "off": 71,
+     "len": 1,
+     "enc": "u8 index -> 0x4A100",
+     "range": "0..149"
+    },
+    {
+     "name": "area",
+     "off": 72,
+     "len": 2,
+     "enc": "u16le index -> 0x4AB00",
+     "range": "0..299"
+    },
+    {
+     "name": "unknown_4a",
+     "off": 74,
+     "len": 1,
+     "enc": "raw",
+     "range": "0"
+    },
+    {
+     "name": "status",
+     "off": 75,
+     "len": 1,
+     "enc": "bits",
+     "range": "bit0 skip, bit4 free slot (1=not in list), others normally 1 (0xEE)"
+    },
+    {
+     "name": "prev",
+     "off": 76,
+     "len": 2,
+     "enc": "u16le index",
+     "range": "0xFFFF=first"
+    },
+    {
+     "name": "next",
+     "off": 78,
+     "len": 2,
+     "enc": "u16le index",
+     "range": "0xFFFF=last"
+    }
+   ],
+   "empty": "status bit4 set (factory free record: 00.., freq/offset FFFFFFFF, 0x40=FB, 0x41-0x49 FF, 0x4B=F0, links FFFF)",
+   "confidence": "H",
+   "notes": "Doubly linked list; head u16 @0x493F0, tail u16 @0x493F2 (0xFFFF=empty). Display order = link order. Chain errors (link>=1500 or cycle) make the radio show an empty list."
+  },
+  {
+   "name": "repeater_list_head_tail",
+   "addr": 300016,
+   "count": 1,
+   "stride": 4,
+   "fields": [
+    {
+     "name": "head",
+     "off": 0,
+     "len": 2,
+     "enc": "u16le",
+     "range": null
+    },
+    {
+     "name": "tail",
+     "off": 2,
+     "len": 2,
+     "enc": "u16le",
+     "range": null
+    }
+   ],
+   "empty": "FFFF FFFF",
+   "confidence": "H",
+   "notes": "inside pad of block 499"
+  },
+  {
+   "name": "callsign_list_head_tail",
+   "addr": 300020,
+   "count": 1,
+   "stride": 4,
+   "fields": [
+    {
+     "name": "head",
+     "off": 0,
+     "len": 2,
+     "enc": "u16le",
+     "range": null
+    },
+    {
+     "name": "tail",
+     "off": 2,
+     "len": 2,
+     "enc": "u16le",
+     "range": null
+    }
+   ],
+   "empty": "FFFF FFFF",
+   "confidence": "H",
+   "notes": ""
+  },
+  {
+   "name": "rpt_continent_names",
+   "addr": 303104,
+   "count": 6,
+   "stride": 16,
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 16,
+     "enc": "text",
+     "range": null
+    }
+   ],
+   "empty": "FF or 00",
+   "confidence": "H",
+   "notes": "room for 16 (to 0x4A0FF); firmware loops 6"
+  },
+  {
+   "name": "rpt_country_names",
+   "addr": 303360,
+   "count": 150,
+   "stride": 16,
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 16,
+     "enc": "text",
+     "range": null
+    }
+   ],
+   "empty": "00 or FF",
+   "confidence": "H",
+   "notes": ""
+  },
+  {
+   "name": "rpt_area_names",
+   "addr": 305920,
+   "count": 300,
+   "stride": 16,
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 16,
+     "enc": "text",
+     "range": null
+    }
+   ],
+   "empty": "00 or FF",
+   "confidence": "H",
+   "notes": ""
+  },
+  {
+   "name": "position_memory",
+   "addr": 311296,
+   "count": 100,
+   "stride": 32,
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 9,
+     "enc": "ascii NUL-padded (8 chars)"
+    },
+    {
+     "name": "time",
+     "off": 9,
+     "len": 6,
+     "enc": "u8 Y M D h m s (default 16-01-01 00:00:00)"
+    },
+    {
+     "name": "flags",
+     "off": 15,
+     "len": 1,
+     "enc": "bit0 valid/GPS, bits2-4 + 5-7 hemisphere etc. (M); (flags&3)==3 refuses overwrite"
+    },
+    {
+     "name": "lat_deg",
+     "off": 16,
+     "len": 1,
+     "enc": "u8"
+    },
+    {
+     "name": "lat_min",
+     "off": 17,
+     "len": 1,
+     "enc": "u8"
+    },
+    {
+     "name": "lat_frac",
+     "off": 18,
+     "len": 2,
+     "enc": "u16 LE min/10000 (M)"
+    },
+    {
+     "name": "lon_deg",
+     "off": 20,
+     "len": 1,
+     "enc": "u8"
+    },
+    {
+     "name": "lon_min",
+     "off": 21,
+     "len": 1,
+     "enc": "u8"
+    },
+    {
+     "name": "lon_frac",
+     "off": 22,
+     "len": 2,
+     "enc": "u16 LE (M)"
+    },
+    {
+     "name": "altitude",
+     "off": 24,
+     "len": 4,
+     "enc": "u32/s32 LE (units L)"
+    },
+    {
+     "name": "symbol",
+     "off": 28,
+     "len": 2,
+     "enc": "table, code (default \"\\\\K\")"
+    },
+    {
+     "name": "pad",
+     "off": 30,
+     "len": 2,
+     "enc": "0xFF"
+    }
+   ],
+   "empty": "slot not in 0x4CF00 index; init c0042a4c: FF with 9 zero bytes",
+   "confidence": "M",
+   "notes": "MARK key / GPS Position Memory List (manual 13-4). Write c006b5e8/c006b58c, read c006b2b0, list c006afe2."
+  },
+  {
+   "name": "fm_radio_memories",
+   "addr": 314624,
+   "count": 10,
+   "stride": 24,
+   "fields": [
+    {
+     "name": "freq",
+     "off": 0,
+     "len": 4,
+     "enc": "u32 LE Hz",
+     "range": "76-108 MHz; 0xFFFFFFFF = empty"
+    },
+    {
+     "name": "unknown_4",
+     "off": 4,
+     "len": 1,
+     "enc": "u8, always written 0"
+    },
+    {
+     "name": "name",
+     "off": 5,
+     "len": 16,
+     "enc": "ascii NUL-padded"
+    },
+    {
+     "name": "pad",
+     "off": 21,
+     "len": 3,
+     "enc": "0xFF"
+    }
+   ],
+   "empty": "freq 0xFFFFFFFF",
+   "confidence": "H (freq/name), L (+4)",
+   "notes": "FM Radio List (manual 21). Store c001e818, clear c001e890, read c001ec32, name write c0060720 (+5). Init c0042a8c."
+  },
+  {
+   "name": "voice_message_slots",
+   "addr": 314880,
+   "count": 4,
+   "stride": 32,
+   "fields": [
+    {
+     "name": "name",
+     "off": 0,
+     "len": 15,
+     "enc": "ascii NUL-padded"
+    },
+    {
+     "name": "repeat",
+     "off": 15,
+     "len": 1,
+     "enc": "0 off / 1 on (other = off)"
+    },
+    {
+     "name": "repeat_interval",
+     "off": 16,
+     "len": 1,
+     "enc": "u8 seconds 0..60 (>60 -> 10)"
+    },
+    {
+     "name": "recorded_len",
+     "off": 17,
+     "len": 1,
+     "enc": "u8 seconds; 0xFF = no recording"
+    },
+    {
+     "name": "pad",
+     "off": 18,
+     "len": 14,
+     "enc": "0xFF"
+    }
+   ],
+   "empty": "+0x11 = 0xFF",
+   "confidence": "H (name/repeat/interval), M (+0x11)",
+   "notes": "Voice Message Memory 1..4 (menu 310). Audio itself is NOT in this memory. c005e3d0, c005e18e, c005dcaa, c005dcde, c005dc6e, c005e1f8."
+  },
+  {
+   "name": "position_memory_index",
+   "addr": 315136,
+   "count": 100,
+   "stride": 1,
+   "fields": [
+    {
+     "name": "slot",
+     "off": 0,
+     "len": 1,
+     "enc": "u8 0..99",
+     "range": "0xFF = free position"
+    }
+   ],
+   "empty": "0xFF",
+   "confidence": "H",
+   "notes": "List position (user number) -> record slot; sorted by time (c006b834). Must reference each used record exactly once."
+  },
+  {
+   "name": "bluetooth_paired_devices",
+   "addr": 315392,
+   "count": 10,
+   "stride": 36,
+   "fields": [
+    {
+     "name": "device_name",
+     "off": 0,
+     "len": 20,
+     "enc": "ascii/utf8 NUL-padded"
+    },
+    {
+     "name": "bd_addr",
+     "off": 20,
+     "len": 6,
+     "enc": "bytes"
+    },
+    {
+     "name": "pad",
+     "off": 26,
+     "len": 2,
+     "enc": "0"
+    },
+    {
+     "name": "class_of_device",
+     "off": 28,
+     "len": 4,
+     "enc": "u32 LE"
+    },
+    {
+     "name": "unknown",
+     "off": 32,
+     "len": 4,
+     "enc": "0"
+    }
+   ],
+   "empty": "all zero",
+   "confidence": "M",
+   "notes": "Paired device list (menu 931). Block 0x4D000..0x4D16B, count u8 at 0x4D168 (<=10, else wiped). R c006e204 / W c006e254. Runtime BT state."
+  },
+  {
+   "name": "bluetooth_link_keys",
+   "addr": 315904,
+   "count": 10,
+   "stride": 32,
+   "fields": [
+    {
+     "name": "bd_addr",
+     "off": 0,
+     "len": 6,
+     "enc": "bytes"
+    },
+    {
+     "name": "pad",
+     "off": 6,
+     "len": 2,
+     "enc": "0"
+    },
+    {
+     "name": "unknown",
+     "off": 8,
+     "len": 4,
+     "enc": "u32 (1)"
+    },
+    {
+     "name": "link_key",
+     "off": 12,
+     "len": 16,
+     "enc": "bytes (secret)"
+    },
+    {
+     "name": "key_info",
+     "off": 28,
+     "len": 4,
+     "enc": "bytes (type etc.)"
+    }
+   ],
+   "empty": "zero",
+   "confidence": "M",
+   "notes": "Count u16 at 0x4D340. Alternative single-entry store 0x4D3E0 (0x20) + count 0x4D3DE when c0036a88()==1. c00b0e4c / c00b0ed8. Secret pairing keys."
+  },
+  {
+   "name": "bluetooth_stack_nv",
+   "addr": 316416,
+   "count": 1,
+   "stride": 1696,
+   "fields": [
+    {
+     "name": "blob",
+     "off": 0,
+     "len": 1696,
+     "enc": "BT stack persistent data; +0x69C.. flags, +0x69F != FF = valid"
+    }
+   ],
+   "empty": "0xFF",
+   "confidence": "M",
+   "notes": "R c00bb00a, W c00bb06e (also zeroes 0x4DA94..0x4DA9F). Init c0042b10 erases 0x4D400..0x4DCFF."
+  },
+  {
+   "name": "factory_calibration",
+   "addr": 319488,
+   "count": 1,
+   "stride": 1024,
+   "fields": [
+    {
+     "name": "calib_a",
+     "off": 0,
+     "len": 118,
+     "enc": "tuning table -> RAM c235a67c"
+    },
+    {
+     "name": "calib_b",
+     "off": 512,
+     "len": 84,
+     "enc": "tuning table -> RAM c235a6f4"
+    },
+    {
+     "name": "cal_0x218",
+     "off": 536,
+     "len": 16,
+     "enc": "tuning, c00a73cc"
+    },
+    {
+     "name": "service_counters",
+     "off": 992,
+     "len": 16,
+     "enc": "3 x u32 + 4 x u8, reported by service cmd (FF = none)"
+    }
+   ],
+   "empty": "0xFF",
+   "confidence": "M",
+   "notes": "Factory adjustment data; service commands c0064e54/c00651e0/c008f738. NEVER WRITE."
+  },
+  {
+   "name": "factory_options",
+   "addr": 327424,
+   "count": 1,
+   "stride": 256,
+   "fields": [
+    {
+     "name": "opt_00",
+     "off": 0,
+     "len": 1,
+     "enc": "u8 0/1 (c00624c0)"
+    },
+    {
+     "name": "opt_01",
+     "off": 1,
+     "len": 1,
+     "enc": "u8"
+    },
+    {
+     "name": "opt_02",
+     "off": 2,
+     "len": 1,
+     "enc": "u8"
+    },
+    {
+     "name": "ram_patch_a",
+     "off": 3,
+     "len": 16,
+     "enc": "bytes != FF patched into c220a51c (c010b9aa)"
+    },
+    {
+     "name": "ram_patch_b",
+     "off": 19,
+     "len": 16,
+     "enc": "-> c220a550"
+    },
+    {
+     "name": "ram_patch_c",
+     "off": 35,
+     "len": 16,
+     "enc": "-> c220a584"
+    },
+    {
+     "name": "opt_33",
+     "off": 51,
+     "len": 1,
+     "enc": "BT test"
+    },
+    {
+     "name": "opt_34",
+     "off": 52,
+     "len": 1,
+     "enc": "debug flag"
+    },
+    {
+     "name": "opt_40",
+     "off": 64,
+     "len": 1,
+     "enc": "memory test flag (c00a68a8)"
+    },
+    {
+     "name": "opt_43",
+     "off": 67,
+     "len": 1,
+     "enc": "u8"
+    },
+    {
+     "name": "tune_44",
+     "off": 68,
+     "len": 15,
+     "enc": "hw tuning bytes (default 0x18) -> 0x8000042C"
+    },
+    {
+     "name": "tune_53",
+     "off": 83,
+     "len": 30,
+     "enc": "hw tuning bytes -> 0x8000043C"
+    },
+    {
+     "name": "opt_96",
+     "off": 150,
+     "len": 2,
+     "enc": "u16 (< 0xFF6D)"
+    },
+    {
+     "name": "opt_a1_b3",
+     "off": 161,
+     "len": 19,
+     "enc": "hw option bytes, FF = default"
+    },
+    {
+     "name": "opt_c2",
+     "off": 194,
+     "len": 10,
+     "enc": "u8[10]"
+    },
+    {
+     "name": "opt_cc_cd",
+     "off": 204,
+     "len": 2,
+     "enc": "u8"
+    },
+    {
+     "name": "market_code",
+     "off": 224,
+     "len": 11,
+     "enc": "ascii e.g. \"C01...\" + market letter + 2 digits; written only via service cmd"
+    },
+    {
+     "name": "opt_f0",
+     "off": 240,
+     "len": 1,
+     "enc": "u8 hw variant (<3)"
+    },
+    {
+     "name": "init_marker",
+     "off": 255,
+     "len": 1,
+     "enc": "0x27 = initialised; 0xFF forces full factory init at boot (c001ce18)"
+    }
+   ],
+   "empty": "0xFF = firmware default",
+   "confidence": "M (H for 0x4FFE0, 0x4FFFF)",
+   "notes": "0x4FF00..0x4FF9F rewritten from RAM c22143f8 on factory init (c0042b34). Factory/service area: NEVER WRITE from an editor."
+  }
+ ]
+}

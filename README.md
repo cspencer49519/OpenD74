@@ -52,9 +52,10 @@ Also included:
 
 - **Dual D-STAR receive, as on the TH-D75.** Both bands can be in DV (or one in DV and the other in DR) and both
   decode D-STAR at the same time; the voices are mixed (menu 910 balance).
-- **A codeplug editor** for the computer that knows every mode: it reads the radio over USB, edits channels with proper
-  fields for talkgroup, timeslot, color code, RAN and DG-ID, and writes them back. See
-  [Codeplug editor](#codeplug-editor).
+- **A codeplug editor** for the computer that knows every mode and the whole codeplug: channels with proper fields for
+  talkgroup, timeslot, color code, RAN and DG-ID, scan limits and call channels, group names, all menu settings, the
+  D-STAR repeater and callsign lists, DTMF, APRS texts and FM radio memories. It reads the radio over USB and writes back
+  only what you changed. See [Codeplug editor](#codeplug-editor).
 - **MMDVM terminal mode, as the TH-D75's Reflector Terminal Mode, and beyond it.** The radio acts as an MMDVM modem on
   USB or Bluetooth: D-STAR, DMR, YSF, P25 and NXDN from the host play on band A, and PTT sends your voice to the host
   with the transmitter **off** (menu 997). See [MMDVM terminal mode](#mmdvm-terminal-mode-bluedv-mmdvmhost).
@@ -142,7 +143,7 @@ from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are b
   </tr>
 </table>
 
-The codeplug editor, with made-up channels:
+The codeplug editor, with made-up data:
 
 <table>
   <tr>
@@ -153,6 +154,16 @@ The codeplug editor, with made-up channels:
     <td align="center"><img src="docs/images/editor_edit.png" width="355"><br><sub><b>Editing</b> a DMR channel</sub></td>
     <td align="center"><img src="docs/images/editor_write.png" width="355"><br><sub><b>Writing</b>: only the listed channels
       change</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/editor_settings.png" width="355"><br><sub><b>Settings</b>: every menu setting,
+      by the radio's menu numbers</sub></td>
+    <td align="center"><img src="docs/images/editor_repeaters.png" width="355"><br><sub><b>Repeater list</b>: the D-STAR
+      repeater list used in DR mode</sub></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/images/editor_callsigns.png" width="355"><br><sub><b>Callsign list</b>:
+      reflectors and stations to call</sub></td>
   </tr>
 </table>
 
@@ -463,21 +474,42 @@ make editor         # or: .venv/bin/python editor/editor.py      ->  http://127.
 ```
 
 1. Connect the radio with USB, turn it on normally, and choose **Read radio** (about 8 seconds).
-2. Click a channel to edit it, or choose **Add channel**. Each mode shows only the fields it needs, and the editor refuses
-   anything the radio would not understand, such as a name with no room left for its `CC7`.
-3. Choose **Write to radio**. It lists the channels that will change and asks first. The radio restarts when it is done.
+2. Edit on the tabs. Each mode shows only the fields it needs, and the editor refuses anything the radio would not
+   understand, such as a name with no room left for its `CC7`.
+3. Choose **Write to radio**. It lists everything that will change and asks first. The radio restarts when it is done.
 
-**What it does to your radio.** It writes through the radio's own PC programming mode, and only the memory channels.
-Before writing it saves a backup in `backups/editor/` and checks that the radio still holds what was read. After writing it
-reads everything back. If someone changed a channel on the radio in the meantime, nothing is written, and you can read
-again and keep your edits.
+| Tab | What you edit |
+|---|---|
+| Channels | Memories 0 to 999, every mode |
+| Scan & call | Program scan limits L0/U0 to L49/U49, the priority channel, the six call channels and their names |
+| Groups | The 30 memory group names |
+| My D-STAR | Your MY callsigns and TX messages, and which one is in use |
+| Callsign list | Reflectors and stations to call (UR calls), in the radio's order: add, edit, move, delete |
+| Repeater list | The D-STAR repeater list used in DR mode, with search, and the names it is grouped by |
+| APRS | User phrases and status texts |
+| DTMF | DTMF and EchoLink memories |
+| FM radio | The 10 FM broadcast memories |
+| Settings | Every menu setting by its menu number, with the radio's own choices, OpenD74's included |
+
+**What it does to your radio.** It writes through the radio's own PC programming mode. Before writing it saves a backup
+in `backups/editor/`. It writes only the bytes you changed, and only if the radio still holds what was read there.
+Channels and the two D-STAR lists must be exactly as read, or nothing is written: read again, and the editor keeps your
+edits. After writing it reads everything back.
+
+The repeater and callsign lists are linked lists; the radio empties the repeater list, or erases the callsign list, if
+their links are broken. The editor checks both before every write and refuses to write lists the radio would reject.
+It never writes the calibration, the factory data, Bluetooth pairings or the radio's logs.
+
+Lengths, characters and choices are the firmware's own, read from its editors and run in an emulator:
+[research/settings_map.md](research/settings_map.md) and [research/codeplug_map.md](research/codeplug_map.md).
 
 **D-STAR channels** can go **through a repeater or hotspot** (the radio's DR mode, with RPT1 and RPT2) or **direct**. A
 repeater or a duplex hotspot ignores a direct call; Pi-Star then logs "non repeater RF header received".
 
 **Limits for now**
-- The OpenD74 settings (IDs, color code, trim) are shown but not edited there: use the radio's menu.
-- It edits memories 0 to 999, not call channels, scan limits or the D-STAR repeater list.
+- Not yet editable: the 100 position memories, My Position 1 to 5 and APRS object details, voice message slots, the
+  secret access code, the time zone and group link.
+- The weather channels are shown only. The repeater list has no CSV import or export yet.
 - It opens its own files only, not MCP-D74's `.d74` files, and it writes only changes to what it has just read from the
   radio. It can't put a whole old backup back yet, so keep a copy of your radio's data made with MCP-D74 or the SD card
   export too.
