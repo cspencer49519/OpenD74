@@ -27,10 +27,12 @@ all: dsp arm
 dsp:
 	$(MAKE) -C dmr/dsp clean
 	$(MAKE) -C dmr/dsp image IMAGE=../../$(DSP_IMAGE) EXTRA="$(DSP_FLAGS)" TXCALLP="$(DSP_CALLP)"
+	$(PY) tools/thd74flash.py keycheck $(DSP_IMAGE)
 
 arm:
 	$(MAKE) -C dmr/arm -B debugimage EXTRA=-DCALLERID_DEBUG=1 LOGO="$(LOGO)" \
 	    OUT=../../build/fw_cid_dbg.bin DBG_OUT=../../$(FW_IMAGE)
+	$(PY) tools/thd74flash.py keycheck $(FW_IMAGE)
 
 flash-dsp:
 	@test -n "$(PORT)" || { echo "give PORT=/dev/cu.usbmodemXXXX"; exit 1; }

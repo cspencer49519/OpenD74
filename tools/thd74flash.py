@@ -249,18 +249,35 @@ def crlf_collisions(data: bytes, k: int) -> int:
     return data.count(bytes([0x0D ^ k, 0x0A ^ k]))
 
 
+class KeyClash(RuntimeError):
+    pass
+
+
 def choose_clean_magic(data: bytes):
-    """Pick a magic whose key makes the transmitted stream free of spurious 0d0a."""
+    """Pick a magic whose key makes the transmitted stream free of spurious 0d0a. Only the three documented magics:
+    the loader also acknowledges other ones (e.g. key 0x50 from y=0, z=8) but then ignores every command (seen
+    2026-12-18: hello acked, 0x30 silent, nothing erased)."""
     for m in DOC_MAGICS:
         k = xor_key_from_magic(m[-2], m[-1])
         if crlf_collisions(data, k) == 0:
             return m, k
-    for y in range(256):
-        for z in range(256):
-            k = xor_key_from_magic(y, z)
-            if crlf_collisions(data, k) == 0:
-                return bytes([0x62, 0x6F, 0x54, 0x68, 0x64, 0x37, 0x34, 0x74, 0x77, y, z]), k
-    raise RuntimeError("no collision-free key found")
+    raise KeyClash("this image cannot be sent: it contains a byte pair that clashes with each of the three "
+                   "known programming keys (" + ", ".join(
+                       f"{xor_key_from_magic(m[-2], m[-1]):#04x}: {crlf_collisions(data, xor_key_from_magic(m[-2], m[-1]))}"
+                       for m in DOC_MAGICS) + "). Developers: change our code slightly and rebuild")
+
+
+def cmd_keycheck(a):
+    """Build check: every image must be sendable with a documented key."""
+    bad = 0
+    for path in a.images:
+        try:
+            m, k = choose_clean_magic(open(path, "rb").read())
+            print(f"{path}: programming key {k:#04x}")
+        except KeyClash as e:
+            print(f"{path}: {e}")
+            bad = 1
+    return bad
 
 
 # ----------------------------------------------------------------- selftest
@@ -864,6 +881,8 @@ def main():
     sg.add_argument("--checkbytes", default="15bc", help="CHECKBYTES value hex (V1.11=15bc)")
     sg.add_argument("--chunk", type=lambda x: int(x, 0), default=256)
     sg.add_argument("--execute", action="store_true", help="actually flash (DESTRUCTIVE)")
+    kc = sub.add_parser("keycheck", help="check that images can be sent with a documented programming key")
+    kc.add_argument("images", nargs="+")
     dg = sub.add_parser("diag")
     dg.add_argument("--port", required=True)
     dg.add_argument("--firmware", required=True)
@@ -893,6 +912,8 @@ def main():
         return cmd_flashstock(a)
     if a.cmd == "diag":
         return cmd_diag(a)
+    if a.cmd == "keycheck":
+        return cmd_keycheck(a)
 
 
 if __name__ == "__main__":

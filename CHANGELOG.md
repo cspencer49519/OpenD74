@@ -3,6 +3,27 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## V0.07b (2026-12-18)
+
+### Added
+- **Standalone APRS digipeater, as on the TH-D75** (issue #5): Digipeat(MyCall), UIcheck, UIdigipeat with up to four
+  aliases, UIflood with ID / NOID / First substitution, and UItrace, in APRS menu 590–598. It follows the D75's rules and
+  order, keeps a duplicate check, and sends through the stock APRS transmitter. See
+  [APRS digipeater](README.md#aprs-digipeater). Tested on the air with UIdigipeat, UItrace and the duplicate check;
+  the rest by host tests.
+
+### Fixed
+- **The flashing tool could pick a programming key the radio ignores.** Some images can't be sent with every key. The
+  tool then fell back to a key the radio acknowledges but then ignores, so the flash stopped with "no answer" before
+  anything was erased. It now uses only the three keys that work, and `make` checks every image it builds.
+
+### Tools
+- `tools/aprs_gen.py` and `tools/aprs_demod.py`: make APRS test packets for a HackRF or a sound card, and decode
+  captures.
+- `tools/dstar_rf.py`: decodes a D-STAR key-up from a HackRF capture (header, checksum, voice frame sync).
+
+The digipeater starts with every function off.
+
 ## Installer (2026-12-17)
 
 The firmware is still V0.06b.

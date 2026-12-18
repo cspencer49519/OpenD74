@@ -76,11 +76,66 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
+    /* items 208..216: APRS > 59x "Digipeater" (digi.c), menus 590..598 */
+    /* item 208 (590): Digipeat(MyCall), list editor 133 */
+    "    .hword 0x7F09\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
+    /* item 209 (591): UIcheck, list editor 134 */
+    "    .hword 0x7F0A\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
+    /* item 210 (592): UIdigipeat, list editor 135 */
+    "    .hword 0x7F0B\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
+    /* item 211 (593): UIdigi Aliases, text editor 48 */
+    "    .hword 0x7F0C\n"
+    "    .byte 3, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013016f\n"
+    /* item 212 (594): UIflood, list editor 136 */
+    "    .hword 0x7F0D\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
+    /* item 213 (595): UIflood Alias, text editor 49 */
+    "    .hword 0x7F0E\n"
+    "    .byte 3, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013016f\n"
+    /* item 214 (596): UIfloodSubstitution, list editor 137 */
+    "    .hword 0x7F0F\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
+    /* item 215 (597): UItrace, list editor 138 */
+    "    .hword 0x7F10\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
+    /* item 216 (598): UItrace Alias, text editor 50 */
+    "    .hword 0x7F11\n"
+    "    .byte 3, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013016f\n"
     "    .text\n");
 
 /* text-editor item -> descriptor id map (stock pairs at 0xc005e614 + ours), 0xFFFF terminated */
 __attribute__((aligned(4))) const uint16_t str_map[] = { 153, 1, 61, 8, 95, 15, 97, 16, 100, 11, 108, 17, 109, 18, 112, 19,
-                             201, 41, 202, 42, 203, 43, 206, 47, 0xFFFF, 0 };
+                             201, 41, 202, 42, 203, 43, 206, 47, 211, 48, 213, 49, 216, 50, 0xFFFF, 0 };
 
 /* digits-only key map (11 keys x 19 B multi-tap lists: keys 0..9, then the extra key) and
    character set (page 1 = the one stock uses for ASCII) */
@@ -277,11 +332,13 @@ void menu_voice(uint32_t a, uint32_t group, uint32_t sub, uint32_t n)   /* repla
 }
 
 /* ---- label getter hook (0xC0000238: ldr r3,[pc,#0]; bx r3; .word t0_label|1) ---- */
-static const char t0_ext[8][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "Hotspot / Terminal", "P25 NAC",
-                                     "DMR Color Code" };
+static const char t0_ext[18][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "Hotspot / Terminal", "P25 NAC",
+                                      "DMR Color Code", "Digipeater", "Digipeat(MyCall)", "UIcheck", "UIdigipeat",
+                                      "UIdigi Aliases", "UIflood", "UIflood Alias", "UIfloodSubstitution", "UItrace",
+                                      "UItrace Alias" };
 void t0_label(char *dst, int idx)
 {
-    const char *s = (idx >= 0x7F00 && idx < 0x7F08) ? t0_ext[idx - 0x7F00]
+    const char *s = (idx >= 0x7F00 && idx < 0x7F12) ? t0_ext[idx - 0x7F00]
                   : (const char *)0xc000026cu + idx * 0x28 + (LANG() == 1 ? 0x14 : 0);
     MEMCPY(dst, s, 0x14);
 }
@@ -323,4 +380,39 @@ __asm__(
     "    .incbin \"" MENU_SRC "\", 0x605b0, 60\n"           /* slots 44..46 */
     "    .byte 4, 0x7f, 0x7f, 0\n"
     "    .word nac_get, nac_set, hex_cs1, hex_cs2\n"         /* 47 */
+    /* 48..50: digipeater aliases (digi.c) with the stock key maps / character sets of editors 18 (A-Z 0-9 - ,)
+       and 19 (A-Z 0-9) */
+    "    .byte 39, 0x7f, 0x7f, 0\n"
+    "    .word dgalias_get, dgalias_set, 0xc011f804, 0xc0120020\n"    /* 48 */
+    "    .byte 5, 0x7f, 0x7f, 0\n"
+    "    .word dgfalias_get, dgfalias_set, 0xc011f834, 0xc0120080\n"  /* 49 */
+    "    .byte 5, 0x7f, 0x7f, 0\n"
+    "    .word dgtalias_get, dgtalias_set, 0xc011f834, 0xc0120080\n"  /* 50 */
     "    .text\n");
+
+/* ---- APRS group: a 10th submenu, 59x "Digipeater" = items 208..216 ----
+ * The APRS submenu array (9 x 8 B at 0xC015033C) is copied with the new entry; the group entry's pointer and count are
+ * patched (Makefile). The stock group-from-item function c01301fa (largest group whose first item <= item) would put
+ * items 208.. in Configuration: replaced by menu_group (ldr r3,[pc,#4]; bx r3; nop; .word menu_group). */
+__asm__(
+    "    .section .rodata.aprs_subs, \"a\"\n"
+    "    .balign 4\n"
+    "    .global aprs_subs\n"
+    "aprs_subs:\n"
+    "    .incbin \"" MENU_SRC "\", 0x15033c, 72\n"
+    "    .hword 208, 0x7F08\n"
+    "    .byte 9, 0, 0, 0\n"
+    "    .text\n");
+#define MENU_GROUPS ((const volatile uint16_t *)0xc012f07cu)   /* 9 x 12 B, first item at +0 */
+#define MENU_CUR_GROUP (*(volatile uint8_t *)0xc235e332u)
+int menu_group(void)
+{
+    uint32_t item = cur_item();
+    int g = 8;
+    if (item >= 208 && item <= 216) g = 4;
+    else while (g > 0 && MENU_GROUPS[g * 6] > item) g--;
+    MENU_CUR_GROUP = (uint8_t)g;
+    ((void (*)(uint32_t))0xc0037d79u)(5);
+    ((void (*)(void))0xc002eb4du)();
+    return 1;
+}

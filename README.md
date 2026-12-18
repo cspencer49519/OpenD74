@@ -30,7 +30,7 @@ segments, and the radio keeps every stock feature.
 - [Known issues](#known-issues)
 - [Important](#important)
 - [How it works](#how-it-works-short)
-- [Using it](#using-it) · [Codeplug editor](#codeplug-editor)
+- [Using it](#using-it) · [Codeplug editor](#codeplug-editor) · [APRS digipeater](#aprs-digipeater)
 - **[Install](#install)** · [Build from source](#build) · [Flash by hand](#flash) · [Troubleshooting](#troubleshooting)
 - [Changelog](CHANGELOG.md) · [Repository layout](#repository-layout) · [Credits](#credits-and-references) · [Licence](#licence)
 
@@ -45,7 +45,7 @@ segments, and the radio keeps every stock feature.
 | P25 Phase 1 | yes, caller ID + talkgroup | yes (group / unit call) | IMBE |
 | POCSAG pager | yes, as APRS-style messages | no | – |
 | D-STAR | stock, **on both bands at once** (as the TH-D75) | stock; **MMDVM terminal and hotspot modes** (as the TH-D75) | stock |
-| FM, APRS | stock | stock | stock |
+| FM, APRS | stock | stock; **standalone APRS digipeater** (as the TH-D75) | stock |
 
 
 Also included:
@@ -62,12 +62,14 @@ Also included:
   **on**: band A becomes the RF side of a D-STAR hotspot. Calls from the host go out on band A's frequency (the radio
   keys up by itself), and D-STAR heard on band A goes to the host (menu 997). See
   [MMDVM hotspot mode](#mmdvm-hotspot-mode).
+- **A standalone APRS digipeater, as on the TH-D75.** UIdigipeat, UIflood, UItrace and Digipeat(MyCall) with the D75's
+  rules, aliases and duplicate check, in APRS menu 590–598. See [APRS digipeater](#aprs-digipeater).
 - **Per-channel receive modes.** Each channel listens only for what it is meant for: a memory name prefix or the UR
   call picks the mode.
 - **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
 - **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, Hotspot / Terminal and P25 NAC
-  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V0.06b, also shown as "Current Version" in
+  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V0.07b, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
 - **SD-card logs:** last-heard and received pages, as CSV.
@@ -130,6 +132,13 @@ from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are b
       <br>the UR line reads MMDVM HOTSPOT</sub></td>
     <td align="center"><img src="docs/images/ur_colorcode.png" width="240"><br><sub><b>DMR color code</b>: shown on the
       <br>UR line when it is not 1</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/menu_digi.png" width="240"><br><sub><b>APRS digipeater</b>: menus 590–598,
+      <br>as on the TH-D75</sub></td>
+    <td align="center"><img src="docs/images/menu_digi_flood.png" width="240"><br><sub><b>UIflood</b> settings in the
+      <br>same group</sub></td>
+    <td></td>
   </tr>
 </table>
 
@@ -477,6 +486,39 @@ repeater or a duplex hotspot ignores a direct call; Pi-Star then logs "non repea
 The page is served to your own computer only. Codeplug files and backups contain your callsign and IDs, so be careful who
 you share them with.
 
+### APRS digipeater
+
+The TH-D75's standalone digipeater, in **Menu → APRS → Digipeater (590–598)**. It relays APRS packets heard on the APRS
+data band while the TNC is in APRS mode (not KISS), and it works with the stock APRS functions: beacons, messages and
+the station list carry on as before.
+
+| Menu | Setting | Default | What it does |
+|---|---|---|---|
+| 590 | Digipeat(MyCall) | Off | Relays a packet addressed through your callsign (the APRS My Callsign, with its SSID). |
+| 591 | UIcheck | 28 sec | Does not relay the same packet (same source and text) again within this time. 0 turns the check off. Digipeat(MyCall) skips it. |
+| 592 | UIdigipeat | Off | Relays a packet whose next hop is one of the 593 aliases, and puts your callsign in its place. |
+| 593 | UIdigi Aliases | empty | Up to four aliases, comma separated, each with its exact SSID: `WIDE1-1` matches WIDE1-1 only. |
+| 594 | UIflood | Off | Relays flood paths such as `CA3-3` and counts the hops down. |
+| 595 | UIflood Alias | empty | The flood name without a number, such as `CA`. |
+| 596 | UIfloodSubstitution | First | **First**: adds your callsign on the first hop only. **ID**: on every hop. **NOID**: never. |
+| 597 | UItrace | Off | Relays `WIDEn-N` paths, counts the hops down and adds your callsign each time, so the path shows the route. |
+| 598 | UItrace Alias | TEMP | The trace name without a number, such as `WIDE`. |
+
+For a fill-in digipeater, set 592 On and 593 to `WIDE1-1`. For a wide-area one, also set 597 On and 598 to `WIDE`.
+When more than one matches, they are tried in the D75's order: Digipeat(MyCall), UIdigipeat,
+UIflood, UItrace.
+
+To type the aliases: the keypad enters letters and digits, **[#]** types `-`, and **[A/B]** deletes a character.
+
+**How it relays.** A packet waits until the channel is clear and the radio is not transmitting, then goes out like a
+stock beacon: on the APRS data band, with the stock TX delay, DCD sense and power. It is dropped if it has waited 30
+seconds, or if another digipeater relays it first. The radio never relays its own packets, or a packet that already
+went through it.
+
+**Tested** on the air with packets from a HackRF: a `WIDE1-1,WIDE2-1` packet relayed by UIdigipeat, a `WIDE2-2` packet by
+UItrace, and a repeat of the same packet held back by UIcheck. Digipeat(MyCall), UIflood and the UIcheck timer are
+tested by the host tests (`dmr/test/digi_test.c`), not yet on the air.
+
 ### SD card (optional)
 
 Files live in `/KENWOOD/TH-D74/DMR/` on the radio's microSD:
@@ -623,7 +665,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the OpenD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V0.06b**.
+   **Menu → Configuration → System → 991 Version** should show **V0.07b**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -636,7 +678,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows OpenD74's version (V0.06b). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows OpenD74's version (V0.07b). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
@@ -663,7 +705,8 @@ Makefile                 top-level build / flash (tested settings)
 dmr/                     receivers / transmitters (freestanding C, host + DSP):
                          dmr_*, ysf_*, nxdn_*, m17*, p25_*, pocsag_rx, golay24, k5 (Viterbi)
   dsp/                   DSP hook (hook.c), entry, linker script, image build
-  arm/                   ARM patch: caller ID, UI, menus, SD services, logo, MMDVM modem / terminal mode
+  arm/                   ARM patch: caller ID, UI, menus, SD services, logo, MMDVM modem / terminal mode,
+                         APRS digipeater
   vocoder/               AMBE+2 and IMBE: mbelib (ISC), mbelib-neo subset (GPL-2.0+), D-STAR -> AMBE+2 transcoder,
                          IMBE encoder (re-quantizes the D-STAR voice model)
   codec2/                Codec2 3200 subset (LGPL-2.1) + staged decoder/encoder for the DSP

@@ -72,6 +72,7 @@ dmr/test/p25_test
 dmr/test/imbe_test
 dmr/test/imbe_enc_test
 dmr/test/p25_tx_test
+dmr/test/digi_test
 dmr/test/hook_sim_asan
 dmr/test/*.dSYM/
 dmr/test/c2host/

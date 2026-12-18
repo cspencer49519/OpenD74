@@ -171,6 +171,21 @@ __attribute__((aligned(4))) const int16_t cc_opts[16] = {
     T1_CC, T1_CC + 1, T1_CC + 2, T1_CC + 3, T1_CC + 4, T1_CC + 5, T1_CC + 6, T1_CC + 7,
     T1_CC + 8, T1_CC + 9, T1_CC + 10, T1_CC + 11, T1_CC + 12, T1_CC + 13, T1_CC + 14, T1_CC + 15 };
 
+/* digipeater (digi.c): On/Off lists use the stock T1 texts 1 "Off" / 2 "On"; UIcheck 0..250 s; substitution */
+uint32_t dgmy_get(void); void dgmy_set(uint32_t v); uint32_t dgcheck_get(void); void dgcheck_set(uint32_t v);
+uint32_t dgdigi_get(void); void dgdigi_set(uint32_t v); uint32_t dgflood_get(void); void dgflood_set(uint32_t v);
+uint32_t dgsubst_get(void); void dgsubst_set(uint32_t v); uint32_t dgtrace_get(void); void dgtrace_set(uint32_t v);
+__attribute__((aligned(4))) const int16_t onoff_opts[2] = { 1, 2 };
+#define T1_SUBST 0x7300
+__attribute__((aligned(4))) const int16_t subst_opts[3] = { T1_SUBST, T1_SUBST + 1, T1_SUBST + 2 };
+#define T1_CHECK 0x7400
+#define CHECK_MAX 250
+#define C10(n) T1_CHECK + (n), T1_CHECK + (n) + 1, T1_CHECK + (n) + 2, T1_CHECK + (n) + 3, T1_CHECK + (n) + 4, \
+                T1_CHECK + (n) + 5, T1_CHECK + (n) + 6, T1_CHECK + (n) + 7, T1_CHECK + (n) + 8, T1_CHECK + (n) + 9
+#define C50(n) C10(n), C10((n) + 10), C10((n) + 20), C10((n) + 30), C10((n) + 40)
+__attribute__((aligned(4))) const int16_t check_opts[CHECK_MAX + 1] = { C50(0), C50(50), C50(100), C50(150), C50(200),
+                                                                        T1_CHECK + 250 };
+
 #define T1_OURS 0x7000
 __attribute__((aligned(4))) const int16_t trim_opts[TRIM_NOPT] = {
 #define O8(n) T1_OURS + (n), T1_OURS + (n) + 1, T1_OURS + (n) + 2, T1_OURS + (n) + 3, \
@@ -195,6 +210,18 @@ __asm__(
     "    .word hs_get, hs_set, 0, hs_opts\n"
     "    .byte 0, 15, 1, 0x5f\n"
     "    .word cc_get, cc_set, 0, cc_opts\n"
+    "    .byte 0, 1, 0, 0x5f\n"
+    "    .word dgmy_get, dgmy_set, 0, onoff_opts\n"          /* 133 Digipeat(MyCall) */
+    "    .byte 0, 250, 28, 0x5f\n"
+    "    .word dgcheck_get, dgcheck_set, 0, check_opts\n"    /* 134 UIcheck */
+    "    .byte 0, 1, 0, 0x5f\n"
+    "    .word dgdigi_get, dgdigi_set, 0, onoff_opts\n"      /* 135 UIdigipeat */
+    "    .byte 0, 1, 0, 0x5f\n"
+    "    .word dgflood_get, dgflood_set, 0, onoff_opts\n"    /* 136 UIflood */
+    "    .byte 0, 2, 0, 0x5f\n"
+    "    .word dgsubst_get, dgsubst_set, 0, subst_opts\n"    /* 137 UIfloodSubstitution */
+    "    .byte 0, 1, 0, 0x5f\n"
+    "    .word dgtrace_get, dgtrace_set, 0, onoff_opts\n"    /* 138 UItrace */
     "    .text\n");
 
 /* item -> list editor (replaces c003dea0): stock {u16 item, u16 editor} pairs at 0xC003DECC, 0xFFFF end, else 0 */
@@ -204,6 +231,10 @@ uint32_t le_lookup(uint32_t item)
     if (item == 204) return 130;
     if (item == 205) return 131;
     if (item == 207) return 132;
+    if (item >= 208 && item <= 216) {
+        static const uint8_t dg_ed[9] = { 133, 134, 135, 0, 136, 0, 137, 138, 0 };
+        return dg_ed[item - 208];
+    }
     for (; p[0] != 0xFFFFu; p += 2)
         if (p[0] == item) return p[1] & 0xFFu;
     return 0;
@@ -230,6 +261,21 @@ void t1_text(char *dst, int idx)
         static const char *const hs_txt[4] = { "DMR Duplex", "DMR Simplex", "MMDVM Terminal", "MMDVM Hotspot" };
         const char *s = hs_txt[idx - T1_HS];
         for (i = 0; i < 20; i++) { dst[i] = *s; if (*s) s++; }
+        return;
+    }
+    if (idx >= T1_SUBST && idx <= T1_SUBST + 2) {
+        static const char sub_txt[3][20] = { "First", "ID", "NOID" };
+        MEMCPY(dst, sub_txt[idx - T1_SUBST], 20);
+        return;
+    }
+    if (idx >= T1_CHECK && idx <= T1_CHECK + CHECK_MAX) {
+        int v = idx - T1_CHECK, n = 0;
+        char d[3];
+        do { d[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+        while (n) *p++ = d[--n];
+        *p++ = ' '; *p++ = 's'; *p++ = 'e'; *p++ = 'c';
+        while (p < t + 20) *p++ = 0;
+        for (i = 0; i < 20; i++) dst[i] = t[i];
         return;
     }
     if (idx >= T1_CC && idx <= T1_CC + 15) {
