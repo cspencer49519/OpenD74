@@ -5,7 +5,7 @@
 
 #ifdef __TMS320C6X__
 #define G_COLD __attribute__((section(".ddrtext"), noinline))
-#define G_DATA __attribute__((section(".ddrbss")))
+#define G_DATA __attribute__((section(".hirx")))   /* link.ld HIRX, not zeroed: golay24_init writes it all */
 #else
 #define G_COLD
 #define G_DATA

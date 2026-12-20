@@ -598,6 +598,9 @@ CS_TEXT.update({'call': 'capital letters, digits and -', 'callstar': 'capital le
                 'upper': 'capital letters and digits', 'digits': 'digits'})
 VFO_BANDS = [(136, 174), (216, 260), (410, 470)]          # the K model's factory limits, whole MHz
 TRIM = ['Auto'] + [f'{-1000 + 50 * n:+d} Hz'.replace('+0 Hz', '0 Hz') for n in range(41)]
+AGC = ['Off', 'Low', 'Normal', 'High']               # 650 Voice AGC (dmr/arm/menu.c agc_get)
+DMRRX = ['TG Filter', 'TS Filter', 'TG+TS Filter', 'Monitor']   # 651 DMR RX (dmr/arm/menu.c dmrmon_get)
+DMRRX_BITS = [0x80000000, 0x00800000, 0x80800000, 0]           # bit 31 TG filter, bit 23 TS filter (0: Monitor)
 HOTSPOT = ['DMR Duplex', 'DMR Simplex', 'MMDVM Terminal', 'MMDVM Hotspot']
 HS_BITS = [0x00, 0x80, 0x40, 0xC0]
 
@@ -637,7 +640,7 @@ def menu_value(img, m):
         return [lo // 1_000_000, hi // 1_000_000 - 1]
     ric, ids, nx = pair(img, 0x10E4) or 0, pair(img, 0x10F0), pair(img, 0x10F8) or 0
     sel, learned = _trim(img)
-    return {'992': (ric >> 24 & 15) ^ 1, '993': str(ids) if ids and 1 <= ids <= 16777215 else '',
+    return {'650': 0 if ric >> 28 & 1 else {1: 1, 2: 3}.get(ric >> 29 & 3, 2), '651': DMRRX_BITS.index(ric & 0x80800000), '992': (ric >> 24 & 15) ^ 1, '993': str(ids) if ids and 1 <= ids <= 16777215 else '',
             '994': str(nx & 0xFFFF) if nx & 0xFFFF else '', '995': str(ric & 0x1FFFFF) if ric & 0x1FFFFF else '',
             '996': sel & 63, '997': HS_BITS.index(sel & 0xC0),
             '998': f'{nx >> 16 & 0xFFF:03X}' if nx >> 16 & 0x8000 else 'Auto'}[m['id']]
@@ -646,9 +649,9 @@ def menu_value(img, m):
 def menu_text(img, m):
     """what the radio shows for it"""
     v, t = menu_value(img, m), m['type']
-    if t == 'choice' or m['id'] in ('992', '996', '997'):
+    if t == 'choice' or m['id'] in ('650', '651', '992', '996', '997'):
         opts = dict(m['options']) if t == 'choice' else \
-            {'992': {i: str(i) for i in range(16)}, '996': dict(enumerate(TRIM)), '997': dict(enumerate(HOTSPOT))}[m['id']]
+            {'650': dict(enumerate(AGC)), '651': dict(enumerate(DMRRX)), '992': {i: str(i) for i in range(16)}, '996': dict(enumerate(TRIM)), '997': dict(enumerate(HOTSPOT))}[m['id']]
         return opts.get(v, f'stored {v}')
     if t == 'flags':
         return ', '.join(x for b, x in m['options'] if b in v) or 'None'
@@ -721,10 +724,16 @@ def set_menu(img, sid, value):
         sid = m['id']
         ric, nx = pair(img, 0x10E4) or 0, pair(img, 0x10F8) or 0
         if sid == '992':
-            _put_pair(out, 0x10E4, ric & 0x1FFFFF | (number(value, what, 0, 15) ^ 1) << 24)
+            _put_pair(out, 0x10E4, ric & 0xF0FFFFFF | (number(value, what, 0, 15) ^ 1) << 24)
+        elif sid == '650':
+            v = number(value, what, 0, 3)                # Off, Low, Normal, High: bit 28 off, bits 29-30 level
+            _put_pair(out, 0x10E4, ric & ~0x70000000 | (1 << 28 if v == 0 else {1: 1, 2: 0, 3: 2}[v] << 29))
+        elif sid == '651':
+            v = number(value, what, 0, 3)                # TG / TS / TG+TS Filter, Monitor: bits 31, 23
+            _put_pair(out, 0x10E4, ric & ~0x80800000 | DMRRX_BITS[v])
         elif sid == '995':
             v = number(value, what, 1, 2097151) if str(value).strip() else 0
-            _put_pair(out, 0x10E4, ric & 0x0F000000 | v)
+            _put_pair(out, 0x10E4, ric & 0xFFE00000 | v)
         elif sid == '993':
             if str(value).strip():
                 _put_pair(out, 0x10F0, number(value, what, 1, 16777215))

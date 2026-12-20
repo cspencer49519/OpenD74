@@ -305,6 +305,27 @@ def test_settings_menu():
     e = cp.set_menu(cp.set_menu(img, '995', '1234567'), '992', 7)
     assert cp.pair(e, 0x10E4) == 1234567 | (7 ^ 1) << 24 and cp.menu_value(e, by['995']) == '1234567' and cp.menu_value(e, by['992']) == 7
     assert cp.menu_value(cp.set_menu(e, '995', ''), by['992']) == 7
+    # 650 Voice AGC: bit 28 = off, bits 29-30 level 0 Normal / 1 Low / 2 High (an erased / older word reads Normal);
+    # 992 / 995 keep them
+    assert cp.menu_value(e, by['650']) == 2 and cp.menu_text(e, by['650']) == 'Normal'
+    f = cp.set_menu(e, '650', 0)
+    assert cp.pair(f, 0x10E4) == 1234567 | (7 ^ 1) << 24 | 1 << 28 and cp.menu_text(f, by['650']) == 'Off'
+    f = cp.set_menu(cp.set_menu(f, '992', 3), '995', '42')
+    assert cp.menu_value(f, by['650']) == 0 and cp.menu_value(f, by['992']) == 3 and cp.menu_value(f, by['995']) == '42'
+    for v, bits, txt in ((1, 1 << 29, 'Low'), (2, 0, 'Normal'), (3, 2 << 29, 'High')):
+        g = cp.set_menu(f, '650', v)
+        assert cp.pair(g, 0x10E4) & 0x70000000 == bits and cp.menu_text(g, by['650']) == txt
+        g = cp.set_menu(cp.set_menu(g, '992', 5), '995', '7')
+        assert cp.menu_value(g, by['650']) == v and cp.menu_value(g, by['992']) == 5
+    # 651 DMR RX: bit 31 = TG filter, bit 23 = TS filter (an erased / older word reads Monitor); 650 / 992 / 995
+    # keep them
+    assert cp.menu_value(f, by['651']) == 3 and cp.menu_text(f, by['651']) == 'Monitor'
+    for v, bits, txt in ((0, 0x80000000, 'TG Filter'), (1, 0x00800000, 'TS Filter'), (2, 0x80800000, 'TG+TS Filter')):
+        g = cp.set_menu(f, '651', v)
+        assert cp.pair(g, 0x10E4) == cp.pair(f, 0x10E4) | bits and cp.menu_text(g, by['651']) == txt
+        g = cp.set_menu(cp.set_menu(cp.set_menu(g, '992', 9), '995', '99'), '650', 3)
+        assert cp.menu_value(g, by['651']) == v and cp.menu_value(g, by['992']) == 9 and cp.menu_value(g, by['995']) == '99'
+        assert cp.menu_value(g, by['650']) == 3 and cp.menu_value(cp.set_menu(g, '651', 3), by['651']) == 3
     e = cp.set_menu(cp.set_menu(img, '994', '4321'), '998', '2a5')
     assert cp.pair(e, 0x10F8) == 4321 | (0x8000 | 0x2A5) << 16 and cp.menu_value(e, by['998']) == '2A5'
     e = cp.set_menu(e, '998', 'Auto'); assert cp.pair(e, 0x10F8) == 4321 and cp.menu_value(e, by['994']) == '4321'

@@ -25,10 +25,11 @@
 /* the C674x GCC does not software-pipeline these float loops: unrolled, the list scheduler overlaps 4 iterations */
 #define C2S_UNROLL4 _Pragma("GCC unroll 4")
 
-/* output level: Codec2 reproduces the speech level it was given, the AMBE path (vocoder/voc.c OUT_GAIN) comes out
-   ~6 dB louder for typical speech; match it so modes sound alike at one volume setting */
+/* output level: Codec2 reproduces the speech level it was given, which on M17 reflectors is hot (measured on the radio
+   2026-12-20: ~24 dB above the AMBE+2 decoder's output): x2 clipped the 16-bit output on loud stations. Kept 6 dB
+   below unity for headroom; the speaker level is set after decoding (hook.c C2_LVL) */
 #ifndef C2S_OUT_GAIN
-#define C2S_OUT_GAIN 2.0f
+#define C2S_OUT_GAIN 0.5f
 #endif
 
 struct c2s {

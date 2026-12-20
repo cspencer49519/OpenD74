@@ -1,0 +1,15 @@
+xombe 0.1.0 (https://github.com/x0rro/xombe, tag v0.1.0, commit 2f0a8e7), MIT licence (LICENSE).
+
+Subset: the AMBE+2 (DMR) decoder, the D-STAR decoder and the D-STAR -> AMBE+2 transcoder (with the AMBE+2
+quantizer), their FEC and tables; float kernels. include/xombe_config.h is written for this build.
+
+Changed for the DSP, which runs one short step per 0.5 ms block (same output as upstream unless noted):
+  include/xombe.h, src/internal.h          xombe_dec_half_step and its declarations
+  src/dec/decoder.c, src/dec/model.c (new) the half-frame decode in steps; model-only init
+  src/dec/synth_voiced.c, synth_unvoiced.c, dkernels.h, dkern_float.c
+                                           the syntheses cut into time slices / halves
+  src/common/cquant.c, cquant.h            the AMBE+2 quantizer search cut into resumable steps
+  src/dstar/xrev.c, xc_state.h             the D-STAR -> AMBE+2 transcoder in steps (xombe__xc_rev_step), the
+                                           decoded D-STAR set for the IMBE re-quantizer, and an output level
+                                           offset (xombe__xc_rev_gain_log2, used for YSF)
+Everything else is unchanged.

@@ -135,6 +135,8 @@ static int name_word(uint32_t band, const char *key, int max)
 }
 
 uint32_t cc_get(void);                                                  /* menu.c: 992 DMR Color Code */
+uint32_t agc_get(void);                                                 /* menu.c: 650 Voice AGC */
+uint32_t dmrmon_get(void);                          /* menu.c: 651 DMR RX: 0 TG, 1 TS, 2 TG+TS Filter, 3 Monitor */
 static uint32_t dmr_cc(uint32_t band)                                   /* memory name "CCn", else menu 992 */
 {
     int c = name_word(band, "CC", 15);
@@ -275,6 +277,23 @@ static void publish_txcfg(uint32_t band, const urmode_t *m)
 #define RXCFG         ((volatile uint32_t *)0x80001FC0u)
 #define RXCFG_MAGIC   0x444D5852u       /* "RXMD" */
 enum { RXM_DMR = 1, RXM_YSF, RXM_NXDN, RXM_M17, RXM_DSTAR, RXM_FM, RXM_P25 };
+
+/* Battery saver (research/battery_saver.md): the radio task asks each band's mode module for a status (1 idle,
+ * 2 busy, 3 undecided) and sleeps when all are idle. The DV/DR module calls a carrier idle once 2 s pass without
+ * D-STAR sync, so a YSF/DMR/... carrier on our channel let the radio sleep (S-meter and busy LED dropouts). Its
+ * vtable slot +0x20 comes here: on a band set to one of our modes a carrier counts as busy, as the FM module does. */
+#define DV_SAVER_ORIG ((int (*)(int))0xc00f23e9u)
+#define SAVER_BUSY(b) (*(volatile const uint8_t *)(0xC235CFA8u + (uint32_t)(b) * 0xCu + 1u))   /* 1 carrier */
+int dv_saver(int b);
+int dv_saver(int b)                                     /* radio task; b = 1 band A, 2 band B */
+{
+    int r = DV_SAVER_ORIG(b);
+    if (r != 2 && (b == 1 || b == 2) && RXCFG[0] == RXCFG_MAGIC) {
+        uint32_t m = RXCFG[b] & 0x3Fu;                  /* rx_mode(): [1] band A, [2] band B */
+        if (m != RXM_DSTAR && m != RXM_FM && SAVER_BUSY(b) == 1) r = 2;
+    }
+    return r;
+}
 static uint32_t rx_mode(uint32_t band)
 {
     uint8_t cls = BAND_CLASS(band);
@@ -296,10 +315,27 @@ static uint32_t rx_mode(uint32_t band)
     return RXM_FM;
 }
 
+/* DMR receive filters (menu 651), per band, both can be DV/DR: the TG of a group-call UR ("TG91") with TG / TG+TS
+   Filter, 0 = all calls (no group-call target, private calls); the UR's timeslot ("TG91" TS2, "TG91/1", memory name
+   "... TS1") with TS / TG+TS Filter, 0 = both. Returns TG << 8 | TS << 6 for the RXCFG mode word. */
+static uint32_t rx_filter(uint32_t band)
+{
+    uint8_t cls = BAND_CLASS(band);
+    uint32_t f = dmrmon_get(), r = 0;
+    urmode_t m;
+    if (f == 3u || (cls != 2 && cls != 3)) return 0;
+    parse_ur(band, &m);
+    if (m.kind != 1) return 0;
+    if (f != 1u && m.flco == 0 && m.dst <= 0xFFFFFFu) r = m.dst << 8;
+    if (f != 0 && (m.slot == 1 || m.slot == 2)) r |= (uint32_t)m.slot << 6;
+    return r;
+}
+
 static void publish_rxcfg(void)
 {
-    uint32_t a = rx_mode(0), b = rx_mode(1);
-    uint32_t cc = 0xCC010000u | dmr_cc(1) << 8 | dmr_cc(0);         /* DMR colour code to receive, per band */
+    uint32_t a = rx_mode(0) | rx_filter(0), b = rx_mode(1) | rx_filter(1);  /* [1], [2]: mode | TS << 6 | TG << 8 */
+    uint32_t cc = 0xCC010000u | dmr_cc(1) << 8 | dmr_cc(0)          /* DMR colour code to receive, per band */
+                | (agc_get() ? 0x80u | (agc_get() - 1u) << 12 : 0);  /* bit 7: Voice AGC (650), 12-13 level */
     if (RXCFG[0] == RXCFG_MAGIC && RXCFG[1] == a && RXCFG[2] == b && RXCFG[3] == cc) return;
     RXCFG[1] = a; RXCFG[2] = b; RXCFG[3] = cc;
     RXCFG[0] = RXCFG_MAGIC;
@@ -316,18 +352,10 @@ static int ur_last_sel = -1;
 static void post_ur(int sel, const urmode_t *m)
 {
     char t[40], *p = t, *o;
-    const char *nm = 0;
     int i, n;
     ur_last = *m; ur_last_sel = sel;
-    if (m->kind == 1 && !m->flco && sd_tg_lookup(m->dst, &nm)) {
-        /* talkgroup with a name (TGS.DB): "TG91 Worldwide", "TG91/1 Worldwide" when TS1 */
-        p = put_s(p, "TG"); p = put_dec(p, m->dst);
-        if (m->slot == 1) p = put_s(p, "/1");
-        if (tx_cc((uint32_t)sel) != 1u) { p = put_s(p, " CC"); p = put_dec(p, tx_cc((uint32_t)sel)); }
-        *p++ = ' ';
-        while (*nm && p < t + sizeof t - 1) *p++ = *nm++;
-        *p = 0;
-    } else if (m->kind == 1) {
+    /* the talkgroup's name is shown by the received-call display (ds_call), not here: it overlapped other screens */
+    if (m->kind == 1) {
         p = put_s(p, "DMR ");
         p = put_s(p, m->flco ? "PC" : "TG"); p = put_dec(p, m->dst);
         {   /* "DMR TG91 TS2", "TG91 TS2 CC7" (a colour code other than 1 is shown), "TG3112345/2 C7" */
@@ -382,16 +410,11 @@ static void post_ur(int sel, const urmode_t *m)
 }
 
 /* Fs task: the TG database answered */
-void ui_tg_name(uint32_t id, const char *name)
-{
-    (void)name;
-    if (ur_last_sel < 0 || ur_last.kind != 1 || ur_last.flco || ur_last.dst != id || ur_last_sel != (DISP_SEL & 1)) return;
-    post_ur(ur_last_sel, &ur_last);
-    DISP_REFRESH();
-}
 
 /* after every stock redraw pass (UI task): publish the PTT band's target, override the UR line */
 void trim_poll(void);                                                   /* trim.c */
+static void mode_icon_sync(int band);
+static void amp_check(void);
 static void ur_update(uint16_t bits)
 {
     urmode_t m;
@@ -410,6 +433,8 @@ static void ur_update(uint16_t bits)
     publish_rxcfg();
     trim_poll();
     if (bits & 0x7F) post_ur(sel, &m);
+    mode_icon_sync(0); mode_icon_sync(1);          /* a channel / UR / mode change can change our icon */
+    amp_check();                                   /* ... or close our speaker source (amp_sync) */
 }
 
 /* ---- received-call line ---- */
@@ -417,15 +442,62 @@ static void ur_update(uint16_t bits)
 static char call_txt[2][CALL_W + 1];   /* posted text must stay valid: two buffers, alternated */
 static int call_buf, call_band = -1, call_live;
 static const char *call_tag;   /* 2-letter prefix instead of RX/LH (e.g. "PG"), 0 = calls */
-static char call_body[40];     /* text after "RX "/"LH " */
+static char call_body[40];     /* text after the tag (pager lines) */
 
+/* Speaker amplifier for our modes. The amp (task 0xd) runs only while an audio source wants it; a band's source opens
+   with the radio task's "band AF open" message 0x00d10801 {_, band} and closes with 0x00d10a01 {band}. In DR mode the
+   stock never opens it for YSF / NXDN / P25 / M17 (it only does for D-STAR and FM it detects), so the decoded voice the
+   DSP writes to the speaker stays silent. We send the same messages for the call's band while a call is live, unless
+   the stock already has that band's source open (mask 0xC235DE7C bit 3 + band), and close only what we opened. */
+#define MSG_ALLOC_W  ((int (*)(uint32_t, uint32_t, void **))0xc001c613u)
+#define MSG_SEND_W   ((void (*)(uint32_t, void *))0xc001c4e5u)
+#define MSG_DONE     ((void (*)(void))0xc001ada1u)
+#define AUDIO_SRC_MASK (*(volatile const uint32_t *)0xC235DE7Cu)
+static int amp_band = -1;                      /* the band whose AF source we opened, -1 = none */
+
+/* message {u16 src, u16 dest, u32 event, u16 0, u16 len} + payload, as the stock builder 0xc00c7a92 / sender 0xc00c7b16 */
+static void task_msg(uint32_t src, uint32_t dest, uint32_t id, const uint8_t *pl, uint32_t len)
+{
+    uint8_t *b = 0;
+    uint32_t i;
+    MSG_ALLOC_W(0x10, 12 + len, (void **)&b); MSG_DONE();
+    if (!b || b == (uint8_t *)-1) return;
+    *(uint16_t *)b = (uint16_t)src; *(uint16_t *)(b + 2) = (uint16_t)dest; *(uint32_t *)(b + 4) = id;
+    *(uint16_t *)(b + 8) = 0; *(uint16_t *)(b + 10) = (uint16_t)len;
+    for (i = 0; i < len; i++) b[12 + i] = pl[i];
+    MSG_SEND_W(dest, b); MSG_DONE();
+}
+uint32_t af_msgs;                              /* AF open / close messages sent (callerid.c AF_DEBUG) */
+static void af_msg(uint32_t id, uint8_t b12, uint8_t b13)
+{
+    af_msgs++;
+    uint8_t pl[4] = { b12, b13, 0, 0 };
+    task_msg(0x10, 0xD, id, pl, 4);
+}
+
+static void amp_sync(int want)
+{
+    /* a mode change (DV -> DR) makes the radio task close the band's source, ours included: open it again */
+    if (want >= 0 && want == amp_band && !(AUDIO_SRC_MASK & (1u << (3 + want)))) amp_band = -1;
+    if (want == amp_band) return;
+    if (amp_band >= 0) { af_msg(0x00D10A01u, (uint8_t)amp_band, 0); amp_band = -1; }
+    if (want >= 0 && !(AUDIO_SRC_MASK & (1u << (3 + want)))) { af_msg(0x00D10801u, 1, (uint8_t)want); amp_band = want; }
+}
+
+static void amp_check(void) { amp_sync(call_live && !call_tag && call_band >= 0 ? call_band : -1); }
 static void call_post(void)
 {
+    amp_sync(call_live && !call_tag && call_band >= 0 ? call_band : -1);
     int single = SINGLE_FLAG != 0, sel = DISP_SEL & 1, type, i, n = 0;
     int w = single ? 18 : 24;          /* region cols - 1 (the last column is not drawn); longer text is dropped */
     char *t;
     const char *p;
     if (call_band < 0) return;
+    /* DR: the stock screen owns that line (its route display) and its D-STAR call record shows the caller (ds_call):
+       ours there would fight it and blink */
+    /* received calls are shown by the stock D-STAR call display (ds_call); this line is only for pager tags */
+    if (!call_tag) return;
+    if (call_band == sel && BAND_CLASS(call_band) == 2) return;   /* DR: the stock screen owns that line */
     /* active side's line in dual mode; hidden side's strip line in single mode */
     type = single ? (sel ? 7 : 11) : (sel ? 11 : 7);
     t = call_txt[call_buf ^= 1];
@@ -436,6 +508,101 @@ static void call_post(void)
     for (i = n; i < w; i++) t[i] = ' ';        /* cover a longer previous text */
     t[w] = 0;
     post_text(type, t);
+}
+
+/* ---- the stock D-STAR received-call display (research/arm_modes_ui.md Q3, research/callsign_dstar.md) ----
+ * Our calls are posted to task 0x10 as the D-STAR protocol task does for a received header: 0x00ED0002 at the start,
+ * 0x00ED0102 kind 1 (MY / suffix / RPT1 / RPT2 / UR) and kind 2 (20-char message), 0x00ED0302 at the end. The stock
+ * then shows the caller as for D-STAR (scroll line or pop-up per "RX Callsign Display", active band only), and writes
+ * its RX history and SD log at the end. Callsigns: 8 chars, A-Z 0-9 '/' space (0xc0019c18). */
+static struct { int live, band, kind; uint8_t my[8], sfx[4], ur[8], rpt[16], msg[20]; } ds;   /* kind: as urmode_t */
+
+/* ---- our band mode icons (modeicon.c, research/mode_icons.md) ----
+ * In DV and DR a band shows our mode's icon while one of our calls is live on it; in DV also while the channel's UR
+ * selects one of our modes. The display task asks od74_mode_kind() each time it draws a band's mode icon (7..10). */
+#define ICON_POST  ((void (*)(int, int, int))0xc0037f19u)    /* post (side, icon, variant) to the display task */
+#define MODE_ICON  ((void (*)(int))0xc0054159u)               /* stock: pick and post a band's mode icon */
+static int icon_kind[2];                                      /* what each band's icon shows now (0 = stock) */
+static int mode_kind_now(uint32_t band, int *steady)
+{
+    int cls = BAND_CLASS(band & 1u);
+    *steady = 0;
+    if (cls != 2 && cls != 3) return 0;
+    if (ds.live && ds.band == (int)(band & 1u)) { *steady = 1; return ds.kind; }   /* steady: not the blinking FM */
+    { urmode_t u; parse_ur(band & 1u, &u); if (u.kind >= 1 && u.kind <= 5) return u.kind; }   /* DV and DR: the UR
+                                                  target is what the band receives (rx_mode), during a call and after */
+    return 0;
+}
+int od74_mode_kind(uint32_t band, uint32_t icon, int *steady)
+{
+    (void)icon;
+    return mode_kind_now(band, steady);
+}
+#define CALL_POPUP (*(volatile uint8_t *)0xC235D510u)        /* stock call display state: 2, 3 = pop-up open */
+static void mode_icon_sync(int band)                          /* redraw the band's icon if our choice changed */
+{
+    int st, k = mode_kind_now((uint32_t)band, &st);
+    if (k == icon_kind[band]) return;
+    if (CALL_POPUP >= 2) return;      /* the call pop-up covers the icon: forcing it now drew it over the pop-up;
+                                         the screen is redrawn when the pop-up closes, and this catches up then */
+    icon_kind[band] = k;
+    ICON_POST(band ? 1 : 0, 10, 3);                           /* clears the icon state at that rectangle */
+    MODE_ICON(band);                                          /* stock re-posts the icon: drawn through ours */
+}
+static void ds_field(uint8_t *f, int n, const char *q)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        char c = q && *q ? *q++ : ' ';
+        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        if (n < 16 && !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '/')) c = ' ';
+        if (n >= 16 && (c < ' ' || c > '~')) c = ' ';
+        f[i] = (uint8_t)c;
+    }
+}
+static int ds_set(uint8_t *f, int n, const char *q)
+{
+    uint8_t t[20];
+    int i, d = 0;
+    ds_field(t, n, q);
+    for (i = 0; i < n; i++) { if (f[i] != t[i]) d = 1; f[i] = t[i]; }
+    return d;
+}
+/* rpt: up to 16 chars shown in the RPT1 / RPT2 fields (the DMR talkgroup's name), 0 = "DIRECT" as a simplex D-STAR call */
+static void ds_call(int band, const char *my, const char *sfx, const char *ur, const char *rpt, const char *msg)
+{
+    uint8_t pl[0x3E];
+    int i, chg;
+    if (ds.live && ds.band != band) { pl[0] = (uint8_t)(ds.band + 1); pl[1] = 1; pl[2] = 0; pl[3] = 0; task_msg(0x0E, 0x10, 0x00ED0302u, pl, 4); ds.live = 0; mode_icon_sync(ds.band); }
+    chg = !ds.live;
+    chg |= ds_set(ds.my, 8, my); chg |= ds_set(ds.sfx, 4, sfx); chg |= ds_set(ds.ur, 8, ur);
+    chg |= ds_set(ds.rpt, 16, rpt && rpt[0] ? rpt : "DIRECT  DIRECT");
+    i = ds_set(ds.msg, 20, msg);
+    if (!chg && !i) return;
+    ds.kind = sfx[0] == 'D' ? 1 : sfx[0] == 'Y' ? 2 : sfx[0] == 'N' ? 3 : sfx[0] == 'M' ? 4 : 5;
+    if (!ds.live) {                                        /* RX start: clears the stock's received-call state */
+        pl[0] = (uint8_t)(band + 1); pl[1] = 1; pl[2] = 0; pl[3] = 0;
+        task_msg(0x0E, 0x10, 0x00ED0002u, pl, 4);
+        ds.live = 1; ds.band = band; i = 1;
+        mode_icon_sync(band);
+    }
+    for (chg = 0; chg < 0x3E; chg++) pl[chg] = 0;
+    pl[0] = (uint8_t)(band + 1); pl[1] = 1;
+    for (chg = 0; chg < 8; chg++) { pl[2 + chg] = ds.my[chg]; pl[0x0E + chg] = ds.rpt[chg]; pl[0x16 + chg] = ds.rpt[8 + chg]; pl[0x1E + chg] = ds.ur[chg]; }
+    for (chg = 0; chg < 4; chg++) pl[10 + chg] = ds.sfx[chg];
+    for (chg = 0; chg < 20; chg++) pl[0x26 + chg] = ds.msg[chg];
+    pl[0x3B] = 0x5F; pl[0x3C] = 0x5F; pl[0x3D] = 0;     /* no EMR / BK flag, no code squelch */
+    task_msg(0x0E, 0x10, 0x00ED0102u, pl, 0x3E);           /* header: callsigns */
+    if (i) { pl[1] = 2; task_msg(0x0E, 0x10, 0x00ED0102u, pl, 0x3E); }   /* message line */
+}
+static void ds_end(void)
+{
+    uint8_t pl[4];
+    if (!ds.live) return;
+    pl[0] = (uint8_t)(ds.band + 1); pl[1] = 1; pl[2] = 0; pl[3] = 0;   /* as the stock's end pattern (A1) */
+    task_msg(0x0E, 0x10, 0x00ED0302u, pl, 4);
+    ds.live = 0;
+    mode_icon_sync(ds.band);
 }
 
 /* ---- last heard: one CSV line per received call (sdlook.c appends it to LASTHEARD.CSV) ---- */
@@ -496,21 +663,50 @@ static void lh_end(void)
 
 /* current DMR call (for the SD lookup answer, which arrives later from the Fs task) */
 static uint32_t dmr_src, dmr_dst;
-static int dmr_pc, dmr_p25;                     /* dmr_p25: the current call is P25 (same IDs, "P25 " prefix) */
-static void dmr_body(const char *call, const char *name)
+static int dmr_pc, dmr_p25, dmr_ts;
+static uint32_t dmr_nac;                        /* P25 call: NAC + 1 (p25_nac_rx is consumed by ur_update) */              /* dmr_ts: timeslot 1 / 2, 0 = unknown (and P25) */                     /* dmr_p25: the current call is P25 (same IDs, "P25 " prefix) */
+static void dmr_ds(int band, const char *call, const char *name)
 {
-    char *p = call_body, *e = call_body + sizeof call_body - 1;
-    const char *q;
-    if (dmr_p25) p = put_s(p, "P25 ");
-    if (call && call[0]) {
-        for (q = call; *q && p < e; ) *p++ = *q++;
-        if (name && name[0] && p < e) { *p++ = ' '; for (q = name; *q && p < e; ) *p++ = *q++; }
-    } else p = put_dec(p, dmr_src);
-    if (p + 3 < e) {
-        *p++ = ' '; *p++ = dmr_pc ? 'P' : 'T'; *p++ = dmr_pc ? 'C' : 'G';
-        { char t[10], *u = put_dec(t, dmr_dst), *v = t; while (v < u && p < e) *p++ = *v++; }
+    char my[12], ur[12], msg[32], *p;
+    const char *q, *tg = 0;
+    char nac[8];
+    if (!dmr_pc && !dmr_p25) sd_tg_lookup(dmr_dst, &tg);   /* TGS.DB: BrandMeister DMR talkgroups, not P25 */
+    if (dmr_p25 && dmr_nac) {                             /* P25: "Alex (NAC 293)", the NAC in hex as usual */
+        static const char hx[] = "0123456789ABCDEF";
+        uint32_t v = dmr_nac - 1u;
+        nac[0] = 'N'; nac[1] = 'A'; nac[2] = 'C'; nac[3] = ' ';
+        nac[4] = hx[(v >> 8) & 15]; nac[5] = hx[(v >> 4) & 15]; nac[6] = hx[v & 15]; nac[7] = 0;
+        tg = nac;
+    }           /* cached; else ui_tg_name posts again when it arrives */
+    if (call && call[0]) { for (p = my, q = call; *q && p < my + 8; ) *p++ = *q++; *p = 0; }
+    else *put_dec(my, dmr_src) = 0;
+    /* UR as the channel's (parse_ur): DMR "TG91/1", "T2625099", "PC1234567" -> "P1234567"; P25 "P2510", "U1234567" */
+    p = ur;
+    if (dmr_p25) { p = put_s(p, dmr_pc ? "U" : "P25"); p = put_dec(p, dmr_dst); }
+    else {
+        char d[10];
+        int nd = (int)(put_dec(d, dmr_dst) - d);
+        *p++ = dmr_pc ? 'P' : 'T';
+        if (nd <= 6) *p++ = dmr_pc ? 'C' : 'G';
+        p = put_dec(p, dmr_dst);
+        if (dmr_ts && (p - ur) + 2 <= 8) { *p++ = '/'; *p++ = (char)('0' + dmr_ts); }
     }
     *p = 0;
+    /* message line (20 chars): "Alex (Worldwide)"; the talkgroup's name is cut, never the person's, and is left out
+       when fewer than 4 of its chars fit; without a name in USERS.DB the talkgroup's name alone */
+    p = msg;
+    if (name && name[0]) for (q = name; *q && p < msg + 20; ) *p++ = *q++;
+    if (tg && tg[0]) {
+        int room = 20 - (int)(p - msg) - (p > msg ? 3 : 0);   /* " (" + ")" */
+        if (p == msg) for (q = tg; *q && p < msg + 20; ) *p++ = *q++;
+        else if (room >= 4) {
+            *p++ = ' '; *p++ = '(';
+            for (q = tg; *q && room > 0; room--) *p++ = *q++;
+            *p++ = ')';
+        }
+    }
+    *p = 0;
+    ds_call(band, my, dmr_p25 ? "P25 " : "DMR ", ur, 0, msg);
 }
 
 /* from the DSP-message hook (callerid.c): DMR LC payload src[3] dst[3] flco band ... */
@@ -520,12 +716,12 @@ void ui_dmr(const volatile uint8_t *d)
     call_tag = 0;
     dmr_src = ((uint32_t)d[0] << 16) | ((uint32_t)d[1] << 8) | d[2];
     dmr_dst = ((uint32_t)d[3] << 16) | ((uint32_t)d[4] << 8) | d[5];
-    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 0;
+    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 0; dmr_ts = d[11] <= 2 ? d[11] : 0;
     if (lh.live && (lh.ysf || lh.src != dmr_src || lh.dst != dmr_dst)) lh_end();   /* new call without an end */
     if (!lh.live) lh_start(0, d[7] & 1, dmr_src, dmr_dst, dmr_pc, 0);
     sd_dmr_lookup(dmr_src, &call, &name);         /* cached: names now; else asks the Fs task (ui_dmr_name later) */
-    dmr_body(call, name);
     call_band = d[7] & 1; call_live = 1;
+    dmr_ds(call_band, call, name);
     call_post();
     DISP_REFRESH();
     LAMP_REQUEST(0, 0);
@@ -538,13 +734,13 @@ void ui_p25(const volatile uint8_t *d)
     call_tag = 0;
     dmr_src = ((uint32_t)d[0] << 16) | ((uint32_t)d[1] << 8) | d[2];
     dmr_dst = ((uint32_t)d[3] << 16) | ((uint32_t)d[4] << 8) | d[5];
-    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 1;
-    p25_nac_rx = 1u + ((((uint32_t)d[8] << 8) | d[9]) & 0xFFFu); p25_nac_band = d[7] & 1u;
+    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 1; dmr_ts = 0;
+    p25_nac_rx = 1u + ((((uint32_t)d[8] << 8) | d[9]) & 0xFFFu); p25_nac_band = d[7] & 1u; dmr_nac = p25_nac_rx;
     if (lh.live && (lh.ysf != 4 || lh.src != dmr_src || lh.dst != dmr_dst)) lh_end();
     if (!lh.live) lh_start(4, d[7] & 1, dmr_src, dmr_dst, dmr_pc, 0);
     sd_dmr_lookup(dmr_src, &call, &name);
-    dmr_body(call, name);
     call_band = d[7] & 1; call_live = 1;
+    dmr_ds(call_band, call, name);
     call_post();
     DISP_REFRESH();
     LAMP_REQUEST(0, 0);
@@ -554,28 +750,31 @@ void ui_p25(const volatile uint8_t *d)
 void ui_dmr_name(uint32_t id, const char *call, const char *name)
 {
     if (id != dmr_src || call_band < 0) return;
-    dmr_body(call, name);
+    if (call_live) dmr_ds(call_band, call, name);
     call_post();
     DISP_REFRESH();
 }
 
-/* YSF: source callsign[10] (space padded), band, DG-ID */
+/* YSF: source callsign[10] (space padded), band, DG-ID, FICH DT (0 / 2 V/D = "DN", 3 VW, 1 data) */
 void ui_ysf(const volatile uint8_t *d)
 {
     int n = 10, i;
-    char *p = call_body;
     call_tag = 0;
     while (n > 0 && (d[n - 1] == ' ' || d[n - 1] == 0)) n--;
-    for (i = 0; i < n; i++) { char c = (char)d[i]; *p++ = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c; }
-    *p++ = ' '; *p++ = 'D'; *p++ = 'G';
-    p = put_dec(p, d[11]);
-    *p = 0;
     {
         char cs[11];
-        for (i = 0; i < n; i++) cs[i] = call_body[i];
+        for (i = 0; i < n; i++) { char c = (char)d[i]; cs[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c; }
         cs[n] = 0;
         if (lh.live && (lh.ysf != 1 || lh.dst != d[11])) lh_end();
         if (!lh.live) lh_start(1, d[10] & 1, 0, d[11], 0, cs);
+        {   /* UR as the channel's: "YSF10" = DG-ID 10 */
+            char ur[10], msg[24], *q = put_s(ur, "YSF");
+            *put_dec(q, d[11]) = 0;
+            q = put_s(msg, "DG-ID "); q = put_dec(q, d[11]);
+            q = put_s(q, d[12] == 3 ? " (VW)" : d[12] == 1 ? " (DATA)" : " (DN)");
+            *q = 0;
+            ds_call(d[10] & 1, cs, "YSF ", ur, 0, msg);
+        }
     }
     call_band = d[10] & 1; call_live = 1;
     call_post();
@@ -588,13 +787,22 @@ void ui_nxdn(const volatile uint8_t *d)
 {
     uint32_t src = ((uint32_t)d[0] << 8) | d[1], dst = ((uint32_t)d[2] << 8) | d[3];
     int grp = d[4] != 0;
-    char *p = call_body;
     call_tag = 0;
-    p = put_s(p, "NX "); p = put_dec(p, src);
-    p = put_s(p, grp ? " TG" : " ID"); p = put_dec(p, dst);
-    *p = 0;
     if (lh.live && (lh.ysf != 2 || lh.src != src || lh.dst != dst)) lh_end();
     if (!lh.live) lh_start(2, d[5] & 1, src, dst, !grp, 0);
+    {
+        /* UR as the channel's: "NX202", "NX202/5" (RAN, if not 1), "NXPC4128" */
+        char my[8], ur[16], *q = put_s(ur, grp ? "NX" : "NXPC");
+        *put_dec(my, src) = 0;
+        q = put_dec(q, dst);
+        if (grp && d[6] != 1 && (q - ur) + (d[6] > 9 ? 3 : 2) <= 8) { *q++ = '/'; q = put_dec(q, d[6]); }
+        *q = 0;
+        {
+            char msg[8];
+            *put_dec(put_s(msg, "RAN "), d[6]) = 0;
+            ds_call(d[5] & 1, my, "NXDN", ur, 0, msg);
+        }
+    }
     call_band = d[5] & 1; call_live = 1;
     call_post();
     DISP_REFRESH();
@@ -629,13 +837,9 @@ static void m17_call(const volatile uint8_t *in, char *out)    /* base-40 -> tex
 void ui_m17(const volatile uint8_t *d)
 {
     char src[12], dst[12];
-    char *p = call_body;
     int i, same = 1;
     m17_call(d, src); m17_call(d + 6, dst);
     call_tag = 0;
-    p = put_s(p, "M17 "); p = put_s(p, src[0] ? src : "?");
-    if (dst[0] && !(dst[0] == '@' && dst[1] == 'A')) { p = put_s(p, ">"); p = put_s(p, dst); }
-    *p = 0;
     for (i = 0; src[i] || lh.call[i]; i++) if (src[i] != lh.call[i]) { same = 0; break; }
     for (i = 0; same && (dst[i] || lh.dcall[i]); i++) if (dst[i] != lh.dcall[i]) same = 0;
     if (lh.live && (lh.ysf != 3 || !same)) lh_end();
@@ -643,6 +847,23 @@ void ui_m17(const volatile uint8_t *d)
         lh_start(3, d[12] & 1, 0, 0, 0, src);
         for (i = 0; i < 10 && dst[i]; i++) lh.dcall[i] = dst[i];
         lh.dcall[i] = 0;
+    }
+    {   /* UR as the channel's: "M17ALL" (broadcast), "M17ECHO", "M17672E" (reflector M17-672 E), else the callsign */
+        char ur[12], *q = ur;
+        const char *t = dst;
+        if (!dst[0] || dst[0] == '@') t = "ALL";
+        if (!dst[0] || dst[0] == '@' || (t[0] == 'E' && t[1] == 'C' && t[2] == 'H' && t[3] == 'O' && !t[4])) q = put_s(q, "M17");
+        else if (t[0] == 'M' && t[1] == '1' && t[2] == '7' && t[3] == '-') { q = put_s(q, "M17"); t += 4; }
+        for (; *t && q < ur + 8; t++) if (*t != ' ' && *t != '-') *q++ = *t;
+        *q = 0;
+        {   /* type field: CAN bits 7..10, encryption bits 3..4 */
+            char msg[16];
+            uint32_t ty = ((uint32_t)d[13] << 8) | d[14];
+            q = put_dec(put_s(msg, "CAN "), (ty >> 7) & 15u);
+            if ((ty >> 3) & 3u) q = put_s(q, " ENC");
+            *q = 0;
+            ds_call(d[12] & 1, src, "M17 ", ur, 0, msg);
+        }
     }
     call_band = d[12] & 1; call_live = 1;
     call_post();
@@ -663,10 +884,7 @@ static uint32_t pg_ric;
  * message-builder pointer 0xC235E1B4, so this task builds its own messages (same layout as c0030404):
  * header {u16 0x10, u16 dest, u32 event, u16 0, u16 len}, payload at +0xC. */
 #define MSG_UI_ALLOC ((int (*)(uint32_t, uint32_t, void **))0xc001c649u)   /* UI pool, no wait */
-#define MSG_ALLOC_W  ((int (*)(uint32_t, uint32_t, void **))0xc001c613u)   /* pool 0x10, waits */
 #define MSG_SEND_UI  ((void (*)(uint32_t, void *))0xc001c4f3u)              /* to task 0x1a (UI) */
-#define MSG_SEND_W   ((void (*)(uint32_t, void *))0xc001c4e5u)
-#define MSG_DONE     ((void (*)(void))0xc001ada1u)
 #define REC_TEMPLATE ((const void *)0xc007f284u)                           /* fresh 0x80-byte record */
 #define REC_STAMP    ((void (*)(uint8_t *))0xc007f7f5u)                    /* timestamp -> rec + 0x13..0x17 */
 #define LIST_DUP     ((int (*)(const uint8_t *))0xc007c905u)               /* 1 = already in the list */
@@ -803,6 +1021,7 @@ void ui_page(const volatile uint8_t *d)
 void ui_end(void)
 {
     lh_end();
+    ds_end();
     if (call_band < 0 || !call_live) return;
     call_live = 0;
     call_post();
@@ -846,4 +1065,15 @@ void single_strip(void)
     t[5] = 0;
     post_text(band ? 10 : 6, t);
     call_post();
+}
+
+/* Fs task: the SD database answered for talkgroup id */
+void ui_tg_name(uint32_t id, const char *name)
+{
+    (void)name;
+    if (ds.live && call_live && !dmr_pc && id == dmr_dst) {       /* the current call's talkgroup name */
+        const char *c = 0, *n = 0;
+        sd_dmr_lookup(dmr_src, &c, &n);
+        dmr_ds(call_band, c, n);
+    }
 }

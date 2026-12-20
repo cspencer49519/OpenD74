@@ -26,7 +26,7 @@ all: dsp arm
 
 dsp:
 	$(MAKE) -C dmr/dsp clean
-	$(MAKE) -C dmr/dsp image IMAGE=../../$(DSP_IMAGE) EXTRA="$(DSP_FLAGS)" TXCALLP="$(DSP_CALLP)"
+	$(MAKE) -C dmr/dsp image IMAGE=../../$(DSP_IMAGE) EXTRA="$(DSP_FLAGS) $(DSP_DBG)" TXCALLP="$(DSP_CALLP)"
 	$(PY) tools/thd74flash.py keycheck $(DSP_IMAGE)
 
 arm:

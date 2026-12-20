@@ -3,6 +3,57 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## V0.08b (2026-12-20)
+
+### Added
+- **Received calls in the stock D-STAR call display.** DMR, YSF, NXDN, P25 and M17 calls now appear just like a
+  D-STAR call, with the caller, the UR field and a message line, in DV and DR. They also go into the radio's RX history.
+  - DMR UR shows the talkgroup with its timeslot, e.g. `TG91/1`. The message line shows the name and the talkgroup
+    name, e.g. `Name (WORLD-WIDE)`.
+  - YSF shows `YSF` and the DG-ID, with the mode: `DG-ID 10 (DN)` / `(VW)`.
+  - NXDN shows the RAN, P25 the NAC, M17 the CAN.
+  - The old OpenD74 caller-ID line is gone (the pager line stays).
+- **Mode icons** DMR, YSF, NXD, M17 and P25 in place of DV/DR while one of these calls is on the band, or while UR
+  selects the mode.
+- **YSF Voice/Fullrate (VW) receive**, next to DN.
+- **Voice AGC** for the digital modes (menu 650: Off, Low, Normal, High; default Normal).
+- **DMR RX filter** (menu 651: TG Filter, TS Filter, TG+TS Filter, Monitor; default Monitor). TG Filter plays only
+  the talkgroup in UR, TS Filter only its timeslot. Late entry uses the embedded LC.
+
+### Changed
+- **AMBE+2 transmit now uses xombe's D-STAR → AMBE+2 transcoder** (MIT) in place of mbelib-neo. mbelib-neo is no longer
+  part of OpenD74. P25 receive is played by xombe as well.
+- **YSF transmits 12 dB lower than DMR.** YSF radios play the same voice frame louder than DMR radios, so YSF sounded
+  far too loud. Measured against a Yaesu radio's own transmission (same speaker, decoded at the hotspot).
+- **Yaesu radios now show the caller's callsign on YSF.** They show it only when the call also carries a radio ID and
+  a data record, so OpenD74 now sends both (the radio ID is made from your callsign). Tested with a Yaesu radio.
+- Key beeps during a call now come from the stock tone generator, at the menu Beep Volume, as in D-STAR.
+- **Digital voice now goes into the stock mixer like D-STAR audio.** The volume knob, the A/B balance and the other
+  band work as for D-STAR: an FM call on band A stays audible while a digital call plays on band B. The level matches
+  D-STAR.
+
+### Fixed
+- After switching DV → DR during a call, the call stayed muted until the next one.
+- **Menu 617 FM Auto Det. on DV no longer needs to be on.** With it off, DMR, YSF, NXDN, M17 and P25 calls on a DV
+  channel used to decode but play silently. OpenD74 now opens the band's audio itself during the call.
+- YSF voice quality (likely issue #7): xombe decoder, AGC, VW frames.
+- **Short dropouts with Battery Saver on** (S-meter and busy LED collapsing during DMR/YSF/NXDN/M17/P25 traffic). The
+  stock counts a carrier on a DV/DR band as idle after 2 s without D-STAR sync and put the radio to sleep. A carrier on
+  a band set to one of our modes now counts as busy, as on FM.
+- A short "pip" at the start of a YSF call (the 4FSK noise before the first voice frame), heard in dual band.
+- Turning the channel knob no longer makes digital voice louder.
+- The mode icon of a DR band no longer falls back to DR at the end of a call when UR selects one of our modes.
+- Lower DSP load during digital voice (the voice AGC runs from fast internal memory).
+- **Crackling in quiet passages and at the start and end of DMR and YSF overs.** The voice output dropped to exact
+  digital zero there, and the speaker path crackled each time it did. Our voice now keeps an inaudible noise floor, as
+  D-STAR does. It also enters the speaker only after the amplifier has powered up and leaves before it powers down.
+- **Cleaner DMR, YSF, NXDN and P25 transmissions**: the AMBE+2 transcoder's work is spread more evenly, so the
+  transmit signal no longer comes out late about fifty times a second.
+- **M17 transmissions broke up at an MMDVM hotspot** (dropouts after a second, garbled echo): the AMBE+2 transcoder
+  kept running during M17 transmit, on top of the Codec2 encoder, and the DSP ran out of time.
+- **M17 was far too quiet with the Voice AGC on, and loud stations clipped.** The AGC now aims at the same speaker
+  level for Codec2 as for AMBE+2, and the Codec2 output has headroom.
+
 ## Codeplug editor hotfix: Windows (2026-12-18)
 
 The firmware is still V0.07b.

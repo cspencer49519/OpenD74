@@ -16,10 +16,8 @@
  *         task 0xd) from the UI's message pool with src = UI, so the "beep done" reply lands in the UI (a reply to this
  *         task is a fatal unknown event: froze the radio). The beep request also powers the speaker amplifier.
  *
- * Stock beeps on digital channels: the DSP hook replaces / mutes the speaker AF there, which erased every stock beep
- * (key beeps, TOT, APRS, ours). The tone-on / tone-off handlers of this task (151, 152) are wrapped to count beeps in
- * shared RAM (BEEP_SEQ); the DSP then re-creates the beep from the stock tone list (0x80000480) after its override
- * (hook.c beep_poll, research/beep.md).
+ * Stock beeps on digital channels: while the stock DSP plays a beep, its speaker channel is the beep alone and the
+ * DSP hook leaves it as it is (hook.c STOCK_TONE_ON, research/beep_mix_dstar.md).
  *
  * Learned on the way (research/tx_rekey.md): ending TX at DSP-control-task level keeps band A's receive audio off
  * (the radio task still thinks it transmits), and its "key-down done" reply in that state rebooted the radio; going
@@ -40,14 +38,10 @@
 
 #define WALK_ST    ((volatile uint32_t *)0x80001FF0u)            /* status for the DSP (hook.c WALK_ADDR) */
 #define WALK_MAGIC 0x4B4C4157u
-#define BEEP_SEQ   (*(volatile uint32_t *)0x80001FFCu)           /* tone-on count | tone-off count << 16 (hook.c) */
 
 #define MSG_ALLOC_W  ((int (*)(uint32_t, uint32_t, void **))0xc001c613u)   /* pool, size, &msg (waits) */
 #define MSG_SEND_W   ((void (*)(uint32_t, void *))0xc001c4e5u)
 #define MSG_DONE     ((void (*)(void))0xc001ada1u)
-typedef uint64_t (*handler_t)(uint32_t, uint32_t, uint32_t, uint32_t);
-#define H_TONE_ON  ((handler_t)0xc00c2d21u)                      /* 0xf30001: tone list -> 0x80000480, DSP tone on */
-#define H_TONE_OFF ((handler_t)0xc00c2d33u)                      /* 0xf30101: DSP tone off */
 
 /* stock beep ids (table 0xC0147E78): 0x2b = 50 ms 1397 Hz, 0x21 = 880 Hz short-long-short; neither is tied to a
    beep setting */
@@ -78,20 +72,6 @@ static void stock_beep(uint8_t id)
     *(uint16_t *)(b + 8) = 0; *(uint16_t *)(b + 10) = 4;
     b[12] = id; b[13] = b[14] = b[15] = 0;
     MSG_SEND_W(0xD, b); MSG_DONE();
-}
-
-/* DSP-control task handlers 151 / 152 (wrapped): count stock beeps for the DSP */
-uint64_t beep_on(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
-{
-    uint64_t r = H_TONE_ON(a0, a1, a2, a3);
-    BEEP_SEQ = (BEEP_SEQ & 0xFFFF0000u) | ((BEEP_SEQ + 1u) & 0xFFFFu);
-    return r;
-}
-uint64_t beep_off(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
-{
-    uint64_t r = H_TONE_OFF(a0, a1, a2, a3);
-    BEEP_SEQ += 0x10000u;
-    return r;
 }
 
 static void publish(void)

@@ -1,33 +1,33 @@
 /*
  * Real-time AMBE+2 voice output (see voc.h).
  *
- * Decode path = mbelib (ISC): ECC C0 -> demodulate -> ECC data ->
- * mbe_decodeAmbe2450Parms -> repeat/erasure logic -> mbe_spectralAmpEnhance.
- * Synthesis = mbe_synthesizeSpeechf re-expressed as an oscillator bank: every
- * cosf(a*n + b) term in mbelib is linear in n, i.e. an exact rotating phasor
- * z_{n+1} = z_n e^{ja}, z_0 = A e^{jb}. Ws[n+N]-windowed terms (previous frame)
- * and Ws[n]-windowed terms (current frame) are summed in two groups; mbelib's
- * per-harmonic uniform-noise terms become one source per group with equal
- * mean and variance.
+ * AMBE+2 (DMR, YSF, NXDN) = xombe (MIT, ../vocoder/xombe): FEC, parameter decode, concealment and synthesis, each
+ * half frame (80 samples) in nine steps (xombe_dec_half_step), one per preparation stage.
+ * P25 (IMBE): imbe.c dequantizes the 88 data bits (TIA-102.BABA; mbelib's tables, ISC) into an MBE model that
+ * xombe's model decoder (dec/model.c) smooths, conceals and synthesizes in the same nine steps.
  *
- * Real-time structure: the NEXT frame is prepared while the current one plays,
- * in small stages (decode; then oscillator setup 8 harmonics at a time), at
- * most one stage per 0.5 ms block and never in a block that already did a
- * burst decode. Two oscillator banks: one rendering, one being prepared.
+ * Real-time structure: the NEXT frame is prepared while the current one plays, in small steps, at most one per
+ * 0.5 ms block and never in a block that already did a burst decode. Two PCM banks: one playing, one being
+ * prepared.
  */
+#ifdef HOST
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 #include "mini_libc.h"
 #include "mbelib.h"
 #include "imbe.h"
+#include "xombe.h"
 #include "voc.h"
 
-extern const float Ws[321];
-
 #define N        160
-#define UVQ      3
-#define MAXOSC   (3 * 57)
 #define QLEN     16
 #define FIFO     32
-#define START_Q  2              /* queued frames (besides the prepared one) before playback */
+/* queued frames (besides the prepared one) before playback. 2 left too little reserve for DMR: a burst arriving
+   late (receiver jitter, repeater/radio clock drift) emptied the queue before the next frame was prepared, and each
+   such underrun played 0.5 ms blocks of silence, heard as clicks (2026-12-19, TG91 capture: 18 underruns with 2,
+   none with 3). One more frame costs 20 ms of latency. */
+#define START_Q  3
 /* YSF delivers 5 frames at once every 100 ms: hold playback 40 ms after a stream's first
    frame so the next burst arrives with margin (decode-stage latency, clock drift) */
 #define START_HOLD_PARAMS 80    /* blocks of 0.5 ms */
@@ -35,7 +35,6 @@ static int start_hold;
 /* mbelib model -> int16: the level of the radio's own D-STAR decoder for the same speech (terminal mode, recorded key-up
    played both ways 2026-12-17), about 11 dB of headroom. mbelib's own 7.0 clips on loud voices. */
 #define OUT_GAIN 2.0f
-#define SETUP_CHUNK 4           /* harmonics per setup stage */
 
 #ifdef HOST
 #define L2TEXT
@@ -45,17 +44,12 @@ static int start_hold;
 #define L2DATA __attribute__((section(".l2bss")))
 #endif
 
-typedef struct {
-    int   n;
-    float zr[MAXOSC], zi[MAXOSC], rr[MAXOSC], ri[MAXOSC];
-    float noise_mean, noise_std;
-} group_t;
-typedef struct { group_t p, c; int valid; } bank_t;
+typedef struct { int valid; } bank_t;    /* valid: 0 muted, 2 xombe PCM */
 
-static bank_t bank[2] L2DATA;
+static bank_t bank[2];
 static int rb;                            /* rendering bank; 1-rb is being prepared */
-static mbe_parms cur L2DATA;              /* touched heavily every frame */
-static mbe_parms prev, prev_enh;          /* per frame only: DDR, L2 is full (placement measured not to matter) */
+static mbe_parms cur, prev;               /* IMBE: the frame being dequantized and the prediction memory */
+static void imbe_reset(void);
 static char q[QLEN][4][24];
 static signed char q_raw[QLEN];          /* >= 0: entry holds 49 decoded parameter bits + this error count */
 static uint8_t q_imbe[QLEN];             /* 1: entry holds 88 IMBE (P25) data bits */
@@ -63,14 +57,66 @@ static int q_head, q_tail;
 static int frame_pos = N, playing;
 static float fifo[FIFO];
 static int f_head, f_cnt;
-static float last_out;
+/* 8 -> 48 kHz: polyphase low-pass (72 taps, Kaiser-windowed sinc at 3.8 kHz, beta 6; gain 6 folded in), in place of
+   linear interpolation: -0.5 / -3.0 / -9.0 / -80.7 / -75.6 dB at 3 / 3.5 / 4 / 6 / 8 kHz (linear -4.1 dB at 3 kHz, images
+   only 13..25 dB down). Flat to 4 kHz (96 taps) let the decoder's 3.5-4 kHz noise in quiet passages through as
+   crackle; 3.8 kHz is the compromise (2026-12-20, by ear and quiet-passage HF energy). 0.75 ms delay. */
+static const float up6[6][12] = {
+    {-0.0007430f, 0.0053294f, -0.0162018f, 0.0355061f, -0.0660077f, 0.1282802f, 0.9394956f, -0.0245050f, -0.0070445f, 0.0102826f, -0.0065364f, 0.0024602f},
+    {-0.0012801f, 0.0078415f, -0.0245067f, 0.0582163f, -0.1242654f, 0.3188289f, 0.8598504f, -0.1250183f, 0.0393130f, -0.0109016f, 0.0017208f, 0.0001433f},
+    {-0.0015622f, 0.0087720f, -0.0281087f, 0.0705968f, -0.1646618f, 0.5235141f, 0.7134625f, -0.1695761f, 0.0656037f, -0.0240519f, 0.0069449f, -0.0011910f},
+    {-0.0011910f, 0.0069449f, -0.0240519f, 0.0656037f, -0.1695761f, 0.7134625f, 0.5235141f, -0.1646618f, 0.0705968f, -0.0281087f, 0.0087720f, -0.0015622f},
+    {0.0001433f, 0.0017208f, -0.0109016f, 0.0393130f, -0.1250183f, 0.8598504f, 0.3188289f, -0.1242654f, 0.0582163f, -0.0245067f, 0.0078415f, -0.0012801f},
+    {0.0024602f, -0.0065364f, 0.0102826f, -0.0070445f, -0.0245050f, 0.9394956f, 0.1282802f, -0.0660077f, 0.0355061f, -0.0162018f, 0.0053294f, -0.0007430f},
+};
+static float up_hist[24];                /* the last 12 samples at 8 kHz, twice: up_hist[up_pos..+11] newest first */
+static int up_pos;
+static int up_tail;                      /* samples still ringing out of the filter after the stream */
+static void up_reset(void) { int j; for (j = 0; j < 24; j++) up_hist[j] = 0.0f; up_pos = 0; up_tail = 0; }
+/* one 8 kHz sample in, six 48 kHz samples out. Out of L2 (full) and not unrolled: ~400 MACs per 0.5 ms block */
+__attribute__((noinline, optimize("no-unroll-loops"))) static void up_sample(float x, int16_t *o)
+{
+    int k, j;
+    const float *h;
+    up_pos = up_pos ? up_pos - 1 : 11;
+    up_hist[up_pos] = up_hist[up_pos + 12] = x;
+    up_tail = 12;
+    h = up_hist + up_pos;
+    for (k = 0; k < 6; k++) {
+        float v = 0.0f;
+        for (j = 0; j < 12; j++) v += up6[k][j] * h[j];
+        o[k] = (int16_t)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : v + (v < 0 ? -0.5f : 0.5f));
+    }
+}
 
 /* preparation state of the next frame */
-enum { P_IDLE, P_DEC2, P_DEC3, P_SETUP, P_READY };
-static int pstate, p_l, p_maxl, p_errs2;
-static char p_ambe_d[88];                 /* 49 AMBE+2 or 88 IMBE bits */
+enum { P_IDLE, P_DEC2, P_READY, P_XO1, P_XO2 };
+static int pstate, p_errs2;
+static char p_ambe_d[88];                 /* 88 IMBE data bits */
 static int p_imbe;
-static float p_cw0, p_pw0, np_s, np_s2, nc_s, nc_s2;
+#ifdef HOST
+#define XO_STATE
+#else
+#define XO_STATE __attribute__((section(".hirx")))   /* link.ld HIRX, not zeroed: xombe_dec_init clears it */
+#endif
+static xombe_dec_mem xo_mem XO_STATE;
+static xombe_dec *xo;
+static int16_t xo_pcm[2][N];             /* per bank */
+static uint8_t xo_in[XOMBE_FRAME_BYTES]; /* the frame being decoded: a 72-bit air frame, or 49 voice bits */
+static xombe_model xo_model;             /* or an IMBE frame's model, dequantized here (P25) */
+static const uint8_t *xo_src;            /* xo_in or xo_model */
+static int xo_imbe;                      /* xo is the model decoder (P25), not DMR's */
+static int xo_bits;                      /* xo_src holds voice bits or a model, not an air frame */
+static unsigned xo_flags;                /* their error rule, as xombe's DMR FEC computes it for air frames */
+static uint32_t xo_eps_r;                /* their running error rate (Q24), as xombe's DMR FEC keeps it */
+/* DMR's AMBE interleave (DSD, ISC licence, as dmr_rx.c): air dibit i went to fr[rW][rX] (its high bit) and
+   fr[rY][rZ]; read back here into the 72-bit air frame xombe takes */
+static const signed char rW[36] = {0,1,0,1,0,1, 0,1,0,1,0,1, 0,1,0,1,0,1, 0,1,0,1,0,2, 0,2,0,2,0,2, 0,2,0,2,0,2};
+static const signed char rX[36] = {23,10,22,9,21,8, 20,7,19,6,18,5, 17,4,16,3,15,2, 14,1,13,0,12,10, 11,9,10,8,9,7, 8,6,7,5,6,4};
+static const signed char rY[36] = {0,2,0,2,0,2, 0,2,0,3,0,3, 1,3,1,3,1,3, 1,3,1,3,1,3, 1,3,1,3,1,3, 1,3,1,3,1,3};
+static const signed char rZ[36] = {5,3,4,2,3,1, 2,0,1,13,0,12, 22,11,21,10,20,9, 19,8,18,7,17,6, 16,5,15,4,14,3, 13,2,12,1,11,0};
+
+static void xo_reset(void) { xo = xombe_dec_init(&xo_mem, XOMBE_DMR); xo_eps_r = 0; xo_imbe = 0; }
 
 voc_stats_t voc_stats;
 uint32_t (*voc_tsc)(void);
@@ -82,17 +128,24 @@ static int q_count(void) { return (q_tail - q_head + QLEN) % QLEN; }
 
 void voc_init(void)
 {
-    mbe_initMbeParms(&cur, &prev, &prev_enh);
+    imbe_reset();
+    xo_reset();
     q_head = q_tail = 0;
     frame_pos = N; playing = 0; pstate = P_IDLE; rb = 0; start_hold = 0;
-    f_head = f_cnt = 0; last_out = 0;
-    bank[0].p.n = bank[0].c.n = bank[1].p.n = bank[1].c.n = 0;
+    f_head = f_cnt = 0; up_reset();
     bank[0].valid = bank[1].valid = 0;
 }
 
 void voc_push_frame(char fr[4][24])
 {
     int nt = (q_tail + 1) % QLEN, i;
+#ifdef HOST
+    {   /* SIM_FRDUMP=file: every received DMR voice frame as voc_compare's record (2 bytes, 96 bits) */
+        static FILE *df;
+        if (!df && getenv("SIM_FRDUMP")) df = fopen(getenv("SIM_FRDUMP"), "wb");
+        if (df) { fputc(0, df); fputc(0, df); fwrite(fr, 1, 96, df); fflush(df); }
+    }
+#endif
     voc_stats.frames_in++;
     if (nt == q_head) return;
     for (i = 0; i < 96; i++) ((char *)q[q_tail])[i] = ((char *)fr)[i];
@@ -126,212 +179,162 @@ void voc_push_imbe(const char d[88], int errs)
 }
 
 L2TEXT static float rand01(void) { return voc_test_deterministic ? 0.5f : (float)m_rand() * (1.0f / 32767.0f); }
-static float rand_phase(void) { return rand01() * (2.0f * M_PI) - M_PI; }
-
-static void add_osc(group_t *g, float amp, float w, float ph)
-{
-    float s, c;
-    if (g->n >= MAXOSC || amp == 0.0f) return;
-    m_sincosf(ph, &s, &c);
-    g->zr[g->n] = amp * c; g->zi[g->n] = amp * s;
-    m_sincosf(w, &s, &c);
-    g->rr[g->n] = c; g->ri[g->n] = s;
-    g->n++;
-}
-
 static uint32_t tsc(void) { return voc_tsc ? voc_tsc() : 0; }
 
-/* stage 1: ECC + demodulation of the next queued frame */
+/* stage 1: the next queued frame: AMBE+2 to xombe's steps, IMBE's 88 data bits to stage 2 */
 static void stage_dec1(void)
 {
     char (*fr)[24] = q[q_head];
     p_imbe = q_imbe[q_head];
-    if (q_raw[q_head] >= 0) {
-        int i, n = p_imbe ? 88 : 49;
-        for (i = 0; i < n; i++) p_ambe_d[i] = ((char *)fr)[i];
+    if (!p_imbe) {                                      /* AMBE+2: xombe, from the air frame or the voice bits */
+        const char *c = (const char *)fr;
+        int i;
+        if (xo_imbe) xo_reset();                        /* the stream changed from P25 */
+        xo_src = xo_in;
+        for (i = 0; i < XOMBE_FRAME_BYTES; i++) xo_in[i] = 0;
+        xo_bits = q_raw[q_head] >= 0;
+        if (xo_bits) {
+            int e = q_raw[q_head];
+            for (i = 0; i < 49; i++) if (c[i]) xo_in[i >> 3] |= (uint8_t)(0x80 >> (i & 7));
+            /* xombe's DMR rule (fec/stats.c) on the one error count these streams report */
+            xo_eps_r = (uint32_t)((893u * (uint64_t)xo_eps_r + ((uint64_t)e << 24) + 470u) / 940u);
+            xo_flags = (e > 3 ? XOMBE_FLAG_BF : 0u) | (xo_eps_r >= 1610613u ? XOMBE_FLAG_HB : 0u);
+            xombe_dec_set_errors(xo, e, 0);
+            p_errs2 = e;
+        } else {
+            for (i = 0; i < 36; i++) {
+                if (fr[(int)rW[i]][(int)rX[i]]) xo_in[(2 * i) >> 3] |= (uint8_t)(0x80 >> ((2 * i) & 7));
+                if (fr[(int)rY[i]][(int)rZ[i]]) xo_in[(2 * i + 1) >> 3] |= (uint8_t)(0x80 >> ((2 * i + 1) & 7));
+            }
+            p_errs2 = 0;                                /* counted after the decode */
+        }
+        q_head = (q_head + 1) % QLEN;
+        pstate = P_XO1;
+        return;
+    }
+    {
+        int i;
+        for (i = 0; i < 88; i++) p_ambe_d[i] = ((char *)fr)[i];
         p_errs2 = q_raw[q_head];
-    } else {
-        int errs = mbe_eccAmbe3600x2450C0(fr);
-        mbe_demodulateAmbe3600x2450Data(fr);
-        p_errs2 = errs + mbe_eccAmbe3600x2450Data(fr, p_ambe_d);
     }
     q_head = (q_head + 1) % QLEN;
     voc_stats.errs2_sum += (uint32_t)p_errs2;
     pstate = P_DEC2;
 }
 
-/* stage 2: parameter decode + repeat/erasure logic (mbe_processAmbe2450Dataf) */
+
+/* xombe: one step of a half frame (FEC, parameters and concealment come with the first half's step 0) into the bank
+   being prepared; returns the step run */
+static int stage_xo(int half)
+{
+    int16_t *pcm = xo_pcm[1 - rb] + half * (N / 2);
+    int step, r = xombe_dec_half_step(xo, xo_src, xo_bits, xo_bits ? xo_flags : 0, half, N / 2, pcm, &step);
+    if (r == 0) return step;
+    if (r < 0) {                                        /* out of order (cannot happen): restart the stream */
+        xo_reset();
+        bank[1 - rb].valid = 0;
+        pstate = P_READY;
+        return step;
+    }
+    if (!half) {
+        xombe_decision dc;
+        xombe_dec_decision_get(xo, &dc);
+        if (!xo_bits && dc.e0 >= 0) voc_stats.errs2_sum += (uint32_t)(dc.e0 + dc.e1);
+        if (dc.conceal == XOMBE_CONCEAL_MUTE) voc_stats.frames_silent++;
+        pstate = P_XO2;
+        return step;
+    }
+    bank[1 - rb].valid = 2;
+    voc_stats.frames_prepared++;
+    pstate = P_READY;
+    return step;
+}
+
+/* IMBE prediction memory at a stream start (as mbelib's initial state: 30 harmonics, all amplitudes log2 0) */
+static void imbe_reset(void)
+{
+    int l;
+    for (l = 0; l <= 56; l++) { prev.Ml[l] = 0.0f; prev.Vl[l] = 0; prev.log2Ml[l] = 0.0f; prev.PHIl[l] = 0.0f; prev.PSIl[l] = (float)(M_PI / 2); }
+    prev.w0 = 0.09378f; prev.L = 30; prev.K = 10; prev.gamma = 0.0f; prev.repeat = 0;
+    cur = prev;
+}
+
+/* stage 2: IMBE dequantization (imbe.c, TIA-102.BABA) into the model xombe synthesizes; a bad frame (invalid,
+   silence code, or more than 5 corrected bits, as mbelib) goes to xombe's concealment: repeat, then mute */
+#define IMBE_A_OFS (-1.937f)    /* log2 amplitude offset: the old IMBE path's level / 4 (2026-12-20, 1671 frames),
+                                   so P25 plays at SPK_AMBE like AMBE+2 and has int16 headroom (the old path clipped) */
 static void stage_dec2(void)
 {
-    bank_t *b = &bank[1 - rb];
-    int bad;
-    if (p_imbe) {                                       /* mbe_processImbe4400Dataf */
-        bad = imbe_decode_parms(p_ambe_d, &cur, &prev);
-        if (bad || p_errs2 > 5) { mbe_useLastMbeParms(&cur, &prev); cur.repeat++; }
-        else cur.repeat = 0;
-        bad = 0;
+    int bad = imbe_decode_parms(p_ambe_d, &cur, &prev), l;
+    if (!xo_imbe) { xo = xombe__dec_init_model(&xo_mem); xo_imbe = 1; }
+    if (bad || p_errs2 > 5) {
+        cur = prev;
+        xo_model.cls = XOMBE_MODEL_BAD;
     } else {
-        bad = mbe_decodeAmbe2450Parms(p_ambe_d, &cur, &prev);
-        if (bad == 2 || bad == 3) cur.repeat = 0;
-        else if (p_errs2 > 3) { mbe_useLastMbeParms(&cur, &prev); cur.repeat++; }
-        else cur.repeat = 0;
-    }
-    b->p.n = b->c.n = 0;
-    if (!(bad == 0 && cur.repeat <= 3)) {
-        mbe_initMbeParms(&cur, &prev, &prev_enh);
-        b->valid = 0;
-        voc_stats.frames_silent++;
-        pstate = P_READY;
-        return;
-    }
-    pstate = P_DEC3;
-}
-
-/* stage 3: spectral enhancement + synthesis header (eq 128/129, 139/140) */
-static void stage_dec3(void)
-{
-    int l, numUv = 0;
-    bank_t *b = &bank[1 - rb];
-    mbe_moveMbeParms(&cur, &prev);
-    mbe_spectralAmpEnhance(&cur);
-
-    /* header of mbe_synthesizeSpeechf with c_mp = cur, p_mp = prev_enh */
-    p_cw0 = cur.w0; p_pw0 = prev_enh.w0;
-    for (l = 1; l <= cur.L; l++) if (cur.Vl[l] == 0) numUv++;
-    if (cur.L > prev_enh.L) {
-        p_maxl = cur.L;
-        for (l = prev_enh.L + 1; l <= p_maxl; l++) { prev_enh.Ml[l] = 0; prev_enh.Vl[l] = 1; }
-    } else {
-        p_maxl = prev_enh.L;
-        for (l = cur.L + 1; l <= p_maxl; l++) { cur.Ml[l] = 0; cur.Vl[l] = 1; }
-    }
-    for (l = 1; l <= 56; l++) {
-        cur.PSIl[l] = prev_enh.PSIl[l] + ((p_pw0 + p_cw0) * ((float)(l * N) / 2.0f));
-        if (l <= (int)(cur.L / 4)) cur.PHIl[l] = cur.PSIl[l];
-        else cur.PHIl[l] = cur.PSIl[l] + ((numUv * rand_phase()) / cur.L);
-    }
-    np_s = np_s2 = nc_s = nc_s2 = 0;
-    p_l = 1;
-    b->valid = 1;
-    pstate = P_SETUP;
-}
-
-/* stage 2..: oscillators for SETUP_CHUNK harmonics (body of mbe_synthesizeSpeechf) */
-static void stage_setup(void)
-{
-    const float uvthreshold = (2700.0f * M_PI) / 4000.0f;
-    const float uvsine = 1.3591409f * M_E, uvrand = 2.0f;
-    const float qfactor = 0.36620409622f;              /* log(3)/3 */
-    const float uvstep = 1.0f / (float)UVQ, uvoffset = (uvstep * (float)(UVQ - 1)) / 2.0f;
-    bank_t *b = &bank[1 - rb];
-    group_t *gp = &b->p, *gc = &b->c;
-    float cw0 = p_cw0, pw0 = p_pw0;
-    int l, i, end = p_l + SETUP_CHUNK - 1;
-    if (end > p_maxl) end = p_maxl;
-
-    for (l = p_l; l <= end; l++) {
-        float cw0l = cw0 * (float)l, pw0l = pw0 * (float)l;
-        float uvp = uvsine * qfactor * prev_enh.Ml[l], uvc = uvsine * qfactor * cur.Ml[l];
-        int cv = cur.Vl[l], pv = prev_enh.Vl[l];
-        if (cv == 0 && pv == 1) {
-            add_osc(gp, prev_enh.Ml[l], pw0l, prev_enh.PHIl[l]);
-            for (i = 0; i < UVQ; i++) add_osc(gc, uvc, cw0 * ((float)l + (float)i * uvstep - uvoffset), rand_phase());
-            if (cw0l > uvthreshold) { float k = uvc * (cw0l - uvthreshold) * uvrand; nc_s += k; nc_s2 += k * k; }
-        } else if (cv == 1 && pv == 0) {
-            add_osc(gc, cur.Ml[l], cw0l, cur.PHIl[l] - cw0l * (float)N);
-            for (i = 0; i < UVQ; i++) add_osc(gp, uvp, pw0 * ((float)l + (float)i * uvstep - uvoffset), rand_phase());
-            if (pw0l > uvthreshold) { float k = uvp * (pw0l - uvthreshold) * uvrand; np_s += k; np_s2 += k * k; }
-        } else if (cv == 1 || pv == 1) {
-            add_osc(gp, prev_enh.Ml[l], pw0l, prev_enh.PHIl[l]);
-            add_osc(gc, cur.Ml[l], cw0l, cur.PHIl[l] - cw0l * (float)N);
-        } else {
-            float rph[UVQ], rph2[UVQ];
-            for (i = 0; i < UVQ; i++) rph[i] = rand_phase();
-            for (i = 0; i < UVQ; i++) rph2[i] = rand_phase();
-            for (i = 0; i < UVQ; i++) add_osc(gp, uvp, pw0 * ((float)l + (float)i * uvstep - uvoffset), rph[i]);
-            if (pw0l > uvthreshold) { float k = uvp * (pw0l - uvthreshold) * uvrand; np_s += k; np_s2 += k * k; }
-            for (i = 0; i < UVQ; i++) add_osc(gc, uvc, cw0 * ((float)l + (float)i * uvstep - uvoffset), rph2[i]);
-            if (cw0l > uvthreshold) { float k = uvc * (cw0l - uvthreshold) * uvrand; nc_s += k; nc_s2 += k * k; }
+        xo_model.cls = XOMBE_MODEL_VOICE;
+        xo_model.L = cur.L;
+        xo_model.f0 = cur.w0 * (float)(0.5 / M_PI);
+        for (l = 1; l <= cur.L; l++) {
+            xo_model.a[l] = cur.log2Ml[l] + IMBE_A_OFS;
+            xo_model.vl[l] = (uint8_t)cur.Vl[l];
         }
+        prev = cur;
     }
-    p_l = end + 1;
-    if (p_l > p_maxl) {
-        gp->noise_mean = voc_test_deterministic ? 0.5f * UVQ * np_s : 0.0f;   /* mbelib's uniform noise has a DC
-                                                       offset: only kept for the comparison with mbelib */
-        gp->noise_std = m_sqrtf((UVQ / 12.0f) * np_s2);
-        gc->noise_mean = voc_test_deterministic ? 0.5f * UVQ * nc_s : 0.0f;
-        gc->noise_std = m_sqrtf((UVQ / 12.0f) * nc_s2);
-        mbe_moveMbeParms(&cur, &prev_enh);
-        voc_stats.frames_prepared++;
-        pstate = P_READY;
-    }
+    xombe_dec_set_errors(xo, p_errs2, 0);
+    xo_src = (const uint8_t *)&xo_model;
+    xo_bits = 1; xo_flags = 0;
+    pstate = P_XO1;
 }
 
 /* one preparation stage (if any is pending); returns 1 if work was done */
 __attribute__((noinline)) static int prep_step(void)
 {
     uint32_t t0 = tsc(), dt;
-    if (pstate == P_IDLE || pstate == P_DEC2 || pstate == P_DEC3) {
-        int st = pstate == P_IDLE ? 0 : pstate == P_DEC2 ? 1 : 2;
+    if (pstate == P_XO1 || pstate == P_XO2) {
+        /* worst cycles per xombe step: stage_max[0..2] = steps 0 (FEC, parameters), 1..2 (set, shape), 3..4
+           (unvoiced), setup_cycles_max = steps 5..7 (voiced); step 8 (output) only in prep_cycles_max. A step has to fit in
+           one 0.5 ms block (139k cycles) with the front end and the stock code: a late block replays stale audio,
+           heard as a click (2026-12-20: 110k steps, low voices with many harmonics, clicked every YSF frame) */
+        int step = stage_xo(pstate == P_XO2);
+        uint32_t *m = step == 0 ? &voc_stats.stage_max[0] : step <= 2 ? &voc_stats.stage_max[1]
+                    : step <= 4 ? &voc_stats.stage_max[2] : step <= 7 ? &voc_stats.setup_cycles_max : 0;
+        dt = tsc() - t0;
+        if (m && dt > *m) *m = dt;
+        if (dt > voc_stats.prep_cycles_max) voc_stats.prep_cycles_max = dt;
+        return 1;
+    }
+    if (pstate == P_IDLE || pstate == P_DEC2) {
+        int st = pstate == P_IDLE ? 0 : 1;
         if (pstate == P_IDLE) { if (q_head == q_tail) return 0; stage_dec1(); }
-        else if (pstate == P_DEC2) stage_dec2();
-        else stage_dec3();
+        else stage_dec2();
         dt = tsc() - t0;
         if (dt > voc_stats.stage_max[st]) voc_stats.stage_max[st] = dt;
         dt = tsc() - t0;
         if (dt > voc_stats.prep_cycles_max) voc_stats.prep_cycles_max = dt;
         return 1;
     }
-    if (pstate == P_SETUP) {
-        stage_setup();
-        dt = tsc() - t0;
-        if (dt > voc_stats.setup_cycles_max) voc_stats.setup_cycles_max = dt;
-        return 1;
-    }
     return 0;
-}
-
-L2TEXT static float noise_unit(void)
-{
-    if (voc_test_deterministic) return 0.0f;
-    return (rand01() + rand01() + rand01() - 1.5f) * 2.0f;
-}
-
-L2TEXT static void render_group(group_t *g, float *acc, int ns)
-{
-    int k, n;
-    for (k = 0; k < g->n; k++) {
-        float zr = g->zr[k], zi = g->zi[k], rr = g->rr[k], ri = g->ri[k];
-        for (n = 0; n < ns; n++) {
-            float t = zr * rr - zi * ri;
-            acc[n] += zr;
-            zi = zr * ri + zi * rr;
-            zr = t;
-        }
-        g->zr[k] = zr; g->zi[k] = zi;
-    }
 }
 
 /* render ns (<= 4) samples of the rendering bank starting at frame_pos */
 L2TEXT static void render(float *out, int ns)
 {
-    float sp[4] = {0, 0, 0, 0}, sc[4] = {0, 0, 0, 0};
     bank_t *b = &bank[rb];
     int n;
-    if (!b->valid) {
-        for (n = 0; n < ns; n++) out[n] = 0;
+    if (b->valid == 2) {
+        for (n = 0; n < ns; n++) out[n] = (float)xo_pcm[rb][frame_pos + n] * (1.0f / OUT_GAIN);
         frame_pos += ns;
         return;
     }
-    render_group(&b->p, sp, ns);
-    render_group(&b->c, sc, ns);
-    for (n = 0; n < ns; n++) {
-        int m = frame_pos + n;
-        float p = sp[n] + b->p.noise_mean + b->p.noise_std * noise_unit();
-        float c = sc[n] + b->c.noise_mean + b->c.noise_std * noise_unit();
-        out[n] = Ws[m + N] * p + Ws[m] * c;
+    {                                       /* a muted frame: DVSI's mute noise, which D-STAR plays as well: at the int16
+                                               output 0 on two thirds of the samples, +-1 on the rest */
+        for (n = 0; n < ns; n++) {
+            float u = rand01();
+            out[n] = (u < (1.0f / 6.0f) ? -1.0f : u > (5.0f / 6.0f) ? 1.0f : 0.0f) * (1.0f / OUT_GAIN);
+        }
+        frame_pos += ns;
+        return;
     }
-    frame_pos += ns;
 }
 
 #ifdef HOST
@@ -362,7 +365,8 @@ L2TEXT int voc_block(int16_t out48[24], int heavy_busy)
                 } else {
                     if (pstate == P_IDLE && q_head == q_tail && f_cnt < 4) {
                         playing = 0;               /* stream ended */
-                        mbe_initMbeParms(&cur, &prev, &prev_enh);
+                        imbe_reset();
+                        xo_reset();
                     } else if (f_cnt < 4) {
                         voc_stats.underruns++;     /* next frame not ready in time */
                     }
@@ -379,18 +383,17 @@ L2TEXT int voc_block(int16_t out48[24], int heavy_busy)
     }
     if (f_cnt >= 4) {
         for (i = 0; i < 4; i++) {
-            float s = fifo[f_head] * OUT_GAIN, d = (s - last_out) * (1.0f / 6.0f), v = last_out;
-            int k;
+            up_sample(fifo[f_head] * OUT_GAIN, out48 + i * 6);
             f_head = (f_head + 1) % FIFO; f_cnt--;
-            for (k = 0; k < 6; k++) {
-                v += d;
-                out48[i * 6 + k] = (int16_t)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : v);
-            }
-            last_out = s;
         }
         return 1;
     }
+    if (up_tail > 0) {                    /* let the filter ring out (cutting it was a click at every stream end) */
+        int t = up_tail;
+        for (i = 0; i < 4; i++) up_sample(0.0f, out48 + i * 6);
+        up_tail = t > 4 ? t - 4 : 0;
+        return 1;                         /* still output: the caller zeroes an inactive block */
+    }
     for (i = 0; i < 24; i++) out48[i] = 0;
-    last_out = 0;
     return playing;
 }

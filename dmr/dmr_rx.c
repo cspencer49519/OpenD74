@@ -173,16 +173,67 @@ RX_SMALL static int cc_pass(dmr_rx_t *rx)
     return 0;
 }
 
-/* voice burst B..F: EMB = the first and last 4 symbols of the 24-symbol field that holds the sync in burst A */
+/* the full embedded LC (ETSI TS 102 361-1 B.2.1): 128 bits column-wise into 8 rows of 16, rows 0..6 Hamming
+   (16,11,4), row 7 column parity; 72 LC bits + a 5-bit checksum (sum of the 9 LC bytes mod 31). Errored words are
+   rejected, as the header LCs are. Only voice LCs (FLCO 0 group, 3 private) go out: talker alias / GPS do not */
+RX_COLD static void emb_lc(dmr_rx_t *rx, uint32_t ts)
+{
+    static const unsigned char h[5][11] = {         /* data bits of each Hamming(16,11,4) parity bit */
+        {1,1,1,1,0,1,0,1,1,0,0}, {0,1,1,1,1,0,1,0,1,1,0}, {0,0,1,1,1,1,0,1,0,1,1},
+        {1,1,1,0,1,0,1,1,0,0,1}, {1,0,1,0,0,1,1,0,1,1,1} };
+    unsigned char r[128], by[9];
+    unsigned i, b = 0, k, sum = 0, crc = 0;
+    for (i = 0; i < 128; i++) { r[b] = rx->emb[i]; b += 16; if (b > 127) b -= 127; }
+    for (i = 0; i < 112; i += 16)
+        for (k = 0; k < 5; k++) {
+            unsigned j, p = r[i + 11 + k];
+            for (j = 0; j < 11; j++) p ^= h[k][j] & r[i + j];
+            if (p) { rx->n_elc_bad++; return; }
+        }
+    for (i = 0; i < 16; i++) {
+        unsigned p = 0;
+        for (k = 0; k < 128; k += 16) p ^= r[i + k];
+        if (p) { rx->n_elc_bad++; return; }
+    }
+    for (i = 0; i < 9; i++) by[i] = 0;
+    for (i = 0, k = 0; i < 112; i += 16) {          /* 11 data bits of rows 0, 1; 10 of rows 2..6 (bit 10: checksum) */
+        unsigned j, n = i < 32 ? 11 : 10;
+        for (j = 0; j < n; j++, k++) if (r[i + j]) by[k >> 3] |= (unsigned char)(0x80 >> (k & 7));
+        if (i >= 32) crc = crc << 1 | r[i + 10];
+    }
+    for (i = 0; i < 9; i++) sum += by[i];
+    if (sum % 31 != crc) { rx->n_elc_bad++; return; }
+    rx->n_elc_ok++;
+    if ((by[0] & 0x3F) != 0 && (by[0] & 0x3F) != 3) return;
+    rx->lc_ts = ts;
+    if (rx->lc_cb)
+        rx->lc_cb(rx->ctx, 1, by[0] & 0x3F, by[1],
+                  ((uint32_t)by[3] << 16) | ((uint32_t)by[4] << 8) | by[5],
+                  ((uint32_t)by[6] << 16) | ((uint32_t)by[7] << 8) | by[8]);
+}
+
+/* voice burst B..F: EMB = the first and last 4 symbols of the 24-symbol field that holds the sync in burst A; the
+   16 symbols between them carry a 32-bit fragment of the embedded signalling (LCSS: 1 first, 3 more, 2 last) */
 RX_COLD static void emb_cc(dmr_rx_t *rx, uint32_t ts, float g, float c)
 {
     float ig = 1.0f / g;
     uint32_t w = 0;
-    int k, v;
+    int k, v, lcss;
     for (k = 0; k < 8; k++)
         w = w << 2 | (uint32_t)sym2dibit(slice((YAT(rx, ts - (uint32_t)(k < 4 ? 23 - k : 7 - k) * DMR_SPS) - c) * ig));
     v = fec_near(w, qr1676_cw, 128, 9, 2);
     cc_seen(rx, v < 0 ? -1 : v >> 3);
+    if (v < 0 || !rx->lc_cb) { rx->emb_n = -1; return; }
+    lcss = v & 3;
+    if (lcss == 1) rx->emb_n = 0;
+    else if (lcss != 3 && lcss != 2) { rx->emb_n = -1; return; }   /* 0: a single fragment (RC, null) */
+    if (rx->emb_n < 0 || rx->emb_n > 3 || (lcss == 2) != (rx->emb_n == 3)) { rx->emb_n = -1; return; }
+    for (k = 0; k < 16; k++) {
+        int d = sym2dibit(slice((YAT(rx, ts - (uint32_t)(19 - k) * DMR_SPS) - c) * ig));
+        rx->emb[rx->emb_n * 32 + 2 * k] = (uint8_t)(d >> 1 & 1);
+        rx->emb[rx->emb_n * 32 + 2 * k + 1] = (uint8_t)(d & 1);
+    }
+    if (++rx->emb_n == 4) { rx->emb_n = -1; if (cc_pass(rx)) emb_lc(rx, ts); }
 }
 
 /* scratch kept static: the DSP task stack is small and of unknown size */
@@ -326,6 +377,7 @@ RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
         s_bits[2 * j] = (unsigned char)((dib >> 1) & 1); s_bits[2 * j + 1] = (unsigned char)(dib & 1);
     }
     if (!lc_tables_ok) lc_tables();
+    rx->lc_ts = p->ts + (uint32_t)best_d;
     decode_lc(rx, s_bits, dt);
 }
 
@@ -490,6 +542,7 @@ RX_COLD void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void 
     for (i = 0; i < sizeof(*rx); i++) z[i] = 0;
     rx->voice_cb = vcb; rx->event_cb = ecb; rx->ctx = ctx;
     rx->allow_decode = 1;
+    rx->emb_n = -1;
     rx->cc_want = rx->cc_rx = rx->cc_alt = -1;
     rx->pol = 1.0f;
     init_pay_off();

@@ -58,6 +58,9 @@ typedef struct {
     /* stats */
     uint32_t n_sync_voice, n_sync_data, n_voice_bursts, n_frames;
     uint32_t n_lc_ok, n_lc_bad;
+    uint8_t  emb[128];               /* embedded LC fragments of voice bursts B..E, as received (4 x 32 bits) */
+    int      emb_n;                  /* fragments collected, -1 = wait for a first one */
+    uint32_t n_elc_ok, n_elc_bad;
     dmr_lc_cb lc_cb;
     int      busy;               /* set when a burst decode ran in the last process() call */
     int      sync_only;          /* 1 = count syncs only, never schedule burst decodes (probe use) */
@@ -89,6 +92,7 @@ typedef struct {
     int      cach_tc;
     int      cach_new;           /* set on every parity-checked TACT; the caller clears it */
     uint32_t n_cach_ok, n_cach_bad;
+    uint32_t lc_ts;              /* sample time (last sync symbol) of the data burst whose LC lc_cb reports */
     /* carrier offset of the received downlink: sum of the sync fits' offset/gain (symbol units, 1 = 648 Hz) over
        parity-checked CACHs; the caller reads and clears it (TX frequency trim, dmr/arm/trim.c) */
     float    fofs_sum;

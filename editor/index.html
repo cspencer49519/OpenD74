@@ -230,7 +230,7 @@ function rows() {
 function options(sel, first, items) { const v = sel.value; sel.replaceChildren(new Option(first, ''), ...items.map(([t, x]) => new Option(t, x))); sel.value = items.some(i => i[1] === v) ? v : ''; }
 const PRIVATE = ['500', '993', '994'];
 const TRIM = ['Auto', ...Array.from({ length: 41 }, (_, n) => { const v = -1000 + 50 * n; return (v > 0 ? '+' : '') + v + ' Hz'; })];
-const OD74 = { '992': Array.from({ length: 16 }, (_, i) => [i, String(i)]), '996': TRIM.map((t, i) => [i, t]),
+const OD74 = { '650': [[0, 'Off'], [1, 'Low'], [2, 'Normal'], [3, 'High']], '651': [[0, 'TG Filter'], [1, 'TS Filter'], [2, 'TG+TS Filter'], [3, 'Monitor']], '992': Array.from({ length: 16 }, (_, i) => [i, String(i)]), '996': TRIM.map((t, i) => [i, t]),
   '997': ['DMR Duplex', 'DMR Simplex', 'MMDVM Terminal', 'MMDVM Hotspot'].map((t, i) => [i, t]) };
 function control(d, v, set) {
   const sel = opts => { const x = el('select'); opts.forEach(([k, t]) => x.add(new Option(t, k))); x.value = v; if (x.value !== String(v)) { x.add(new Option(`(stored ${v})`, v)); x.value = v; } x.onchange = () => set(Number(x.value)); return x; };

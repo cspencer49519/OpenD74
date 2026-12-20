@@ -6,7 +6,7 @@
 #ifdef __TMS320C6X__
 #define PG_COLD __attribute__((section(".ddrtext"), noinline))
 #define PG_HOT  __attribute__((section(".l2text")))     /* runs every block: L1P misses from DDR cost ~5k cycles */
-#define PG_DATA __attribute__((section(".ddrbss")))
+#define PG_DATA __attribute__((section(".hirx")))   /* link.ld HIRX, not zeroed: bch_err is written in full first */
 #else
 #define PG_COLD
 #define PG_HOT

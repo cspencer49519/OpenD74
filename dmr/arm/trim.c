@@ -175,9 +175,13 @@ __attribute__((aligned(4))) const int16_t cc_opts[16] = {
 uint32_t dgmy_get(void); void dgmy_set(uint32_t v); uint32_t dgcheck_get(void); void dgcheck_set(uint32_t v);
 uint32_t dgdigi_get(void); void dgdigi_set(uint32_t v); uint32_t dgflood_get(void); void dgflood_set(uint32_t v);
 uint32_t dgsubst_get(void); void dgsubst_set(uint32_t v); uint32_t dgtrace_get(void); void dgtrace_set(uint32_t v);
+uint32_t agc_get(void); void agc_set(uint32_t v);
+uint32_t dmrmon_get(void); void dmrmon_set(uint32_t v);
 __attribute__((aligned(4))) const int16_t onoff_opts[2] = { 1, 2 };
 #define T1_SUBST 0x7300
 __attribute__((aligned(4))) const int16_t subst_opts[3] = { T1_SUBST, T1_SUBST + 1, T1_SUBST + 2 };
+__attribute__((aligned(4))) const int16_t agc_opts[4] = { 1, T1_SUBST + 3, T1_SUBST + 4, T1_SUBST + 5 };
+__attribute__((aligned(4))) const int16_t dmrmon_opts[4] = { T1_SUBST + 6, T1_SUBST + 8, T1_SUBST + 9, T1_SUBST + 7 };
 #define T1_CHECK 0x7400
 #define CHECK_MAX 250
 #define C10(n) T1_CHECK + (n), T1_CHECK + (n) + 1, T1_CHECK + (n) + 2, T1_CHECK + (n) + 3, T1_CHECK + (n) + 4, \
@@ -222,6 +226,10 @@ __asm__(
     "    .word dgsubst_get, dgsubst_set, 0, subst_opts\n"    /* 137 UIfloodSubstitution */
     "    .byte 0, 1, 0, 0x5f\n"
     "    .word dgtrace_get, dgtrace_set, 0, onoff_opts\n"    /* 138 UItrace */
+    "    .byte 0, 3, 2, 0x5f\n"
+    "    .word agc_get, agc_set, 0, agc_opts\n"              /* 139 Voice AGC (menu.c): Off, Low, Normal, High */
+    "    .byte 0, 3, 0, 0x5f\n"
+    "    .word dmrmon_get, dmrmon_set, 0, dmrmon_opts\n"    /* 140 DMR RX (menu.c): TG, TS, TG+TS Filter, Monitor */
     "    .text\n");
 
 /* item -> list editor (replaces c003dea0): stock {u16 item, u16 editor} pairs at 0xC003DECC, 0xFFFF end, else 0 */
@@ -231,6 +239,8 @@ uint32_t le_lookup(uint32_t item)
     if (item == 204) return 130;
     if (item == 205) return 131;
     if (item == 207) return 132;
+    if (item == 217) return 139;
+    if (item == 218) return 140;
     if (item >= 208 && item <= 216) {
         static const uint8_t dg_ed[9] = { 133, 134, 135, 0, 136, 0, 137, 138, 0 };
         return dg_ed[item - 208];
@@ -263,8 +273,9 @@ void t1_text(char *dst, int idx)
         for (i = 0; i < 20; i++) { dst[i] = *s; if (*s) s++; }
         return;
     }
-    if (idx >= T1_SUBST && idx <= T1_SUBST + 2) {
-        static const char sub_txt[3][20] = { "First", "ID", "NOID" };
+    if (idx >= T1_SUBST && idx <= T1_SUBST + 9) {   /* UIfloodSubstitution; Voice AGC Low / Normal / High; DMR RX */
+        static const char sub_txt[10][20] = { "First", "ID", "NOID", "Low", "Normal", "High", "TG Filter", "Monitor",
+                                              "TS Filter", "TG+TS Filter" };
         MEMCPY(dst, sub_txt[idx - T1_SUBST], 20);
         return;
     }

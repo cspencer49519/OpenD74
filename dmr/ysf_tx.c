@@ -120,6 +120,24 @@ static void put_vch(ysf_tx_t *t, int j, const char d[49])
 }
 
 static const char spaces[10] = {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
+/* DCH DT1 without a position: a short data record (start byte, type 22 61, two data bytes) closed by 03 and the
+   8-bit sum of everything before and including it, then spaces; Yaesu radios need a valid record there before
+   they show the source callsign (urfd-ng sends the same record for the same reason) */
+static const char dt1_none[10] = {0x52, 0x22, 0x61, 0x5F, 0x27, 0x03, 0x5E, ' ', ' ', ' '};
+
+/* field fn of the V/D mode 2 DCH rotation: 0 dest, 1 src, 2 down, 3 up, 4 Rem1+2, 5 Rem3+4 (radio ID), 6 DT1 */
+static const char *dch_field(ysf_tx_t *t, int fn, char tmp[10])
+{
+    int i;
+    if (fn == 0) return t->dst;
+    if (fn == 1) return t->src;
+    if (t->rid[0] && fn == 5) {
+        for (i = 0; i < 5; i++) { tmp[i] = ' '; tmp[5 + i] = t->rid[i]; }
+        return tmp;
+    }
+    if (t->rid[0] && fn == 6) return dt1_none;
+    return spaces;
+}
 
 YSF_COLD int ysf_tx_next_frame(ysf_tx_t *t, uint8_t out[120])
 {
@@ -142,7 +160,8 @@ YSF_COLD int ysf_tx_next_frame(ysf_tx_t *t, uint8_t out[120])
         char d[49];
         int j;
         put_fich(t, 1, t->fn);
-        put_vd2_dch(t, t->fn == 0 ? t->dst : t->fn == 1 ? t->src : spaces);
+        char tmp[10];
+        put_vd2_dch(t, dch_field(t, t->fn, tmp));
         for (j = 0; j < 5; j++) {
             if (t->voice) t->voice(t->ctx, d); else for (i = 0; i < 49; i++) d[i] = 0;
             put_vch(t, j, d);
@@ -160,6 +179,7 @@ YSF_COLD void ysf_tx_start(ysf_tx_t *t)
     int i;
     t->phase = t->n_hdr > 0 ? YSF_TX_HDR : YSF_TX_VOICE;
     t->count = 0; t->fn = 0; t->stop_req = 0;
+    if (t->rid[0]) for (i = 0; i < 5; i++) { t->dst[i] = '*'; t->dst[5 + i] = t->rid[i]; }   /* as Yaesu radios */
     t->sym = YSF_TX_FRAME_SYMS; t->live = 0;
     for (i = 0; i < 9; i++) t->hist[i] = 0;
     t->sub = 0;

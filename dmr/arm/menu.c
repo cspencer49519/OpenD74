@@ -131,6 +131,18 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013016f\n"
+    /* item 217 (650): Digital > Digital Audio > "Voice AGC", list editor 139 (trim.c): Off / On */
+    "    .hword 0x7F13\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
+    /* item 218 (651): Digital > Digital Audio > "DMR RX", list editor 140 (trim.c): TG Filter / Monitor */
+    "    .hword 0x7F14\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
     "    .text\n");
 
 /* text-editor item -> descriptor id map (stock pairs at 0xc005e614 + ours), 0xFFFF terminated */
@@ -273,7 +285,9 @@ void nac_set(const char *buf)                   /* 1..4 hex digits <= FFF: fixed
 #define RIC_MAX  2097151u
 #define RIC_MASK 0x1FFFFFu
 /* bits 24..27 of the same word: DMR colour code ^ 1 (992), so the older {ric, ~ric} format and erased flash read as
-   colour code 1 (older firmware reads a word with another colour code as "no RIC") */
+   colour code 1 (older firmware reads a word with another colour code as "no RIC");
+   bit 28: Voice AGC (650) off, so it is on in an erased / older word */
+#define AGC_OFF (1u << 28)
 static uint32_t ric_word(void)
 {
     uint32_t v[2];
@@ -287,8 +301,35 @@ static void ric_write(uint32_t v)
     SET_WR(RIC_ADDR, 8, w);
 }
 uint32_t pager_ric(void) { uint32_t v = ric_word() & RIC_MASK; return v - 1u < RIC_MAX ? v : 0; }
+/* bits 29-30: the AGC's level, 0 Normal (so an erased word, and one from the On/Off version, reads Normal), 1 Low,
+   2 High; DMR RX (651): bit 31 talkgroup filter, bit 23 timeslot filter, so an erased / older word reads Monitor */
+#define AGC_LVL (3u << 29)
+#define AGC_BITS (AGC_OFF | AGC_LVL)
+#define DMR_TG   (1u << 31)
+#define DMR_TS   (1u << 23)
+#define DMR_RXB  (DMR_TG | DMR_TS)
 uint32_t cc_get(void) { return (ric_word() >> 24 & 15u) ^ 1u; }          /* list editor 132 */
-void cc_set(uint32_t v) { ric_write((ric_word() & RIC_MASK) | ((v & 15u) ^ 1u) << 24); }
+void cc_set(uint32_t v) { ric_write((ric_word() & (RIC_MASK | AGC_BITS | DMR_RXB)) | ((v & 15u) ^ 1u) << 24); }
+uint32_t agc_get(void)                                                       /* list editor 139: Off, Low, Normal, High */
+{
+    uint32_t w = ric_word(), l = w >> 29 & 3u;
+    return w & AGC_OFF ? 0 : l == 1u ? 1 : l == 2u ? 3 : 2;
+}
+void agc_set(uint32_t v)
+{
+    uint32_t w = ric_word() & ~AGC_BITS;
+    ric_write(v == 0 ? w | AGC_OFF : w | (v == 1u ? 1u : v == 3u ? 2u : 0) << 29);
+}
+uint32_t dmrmon_get(void)                       /* list editor 140: TG Filter, TS Filter, TG+TS Filter, Monitor */
+{
+    uint32_t w = ric_word();
+    return w & DMR_TG ? (w & DMR_TS ? 2u : 0) : (w & DMR_TS ? 1u : 3u);
+}
+void dmrmon_set(uint32_t v)
+{
+    static const uint32_t b[4] = { DMR_TG, DMR_TS, DMR_TG | DMR_TS, 0 };
+    ric_write((ric_word() & ~DMR_RXB) | b[v & 3u]);
+}
 void ric_get(char *buf)
 {
     uint32_t id = pager_ric();
@@ -304,7 +345,7 @@ void ric_set(const char *buf)
     uint32_t v = 0;
     int n = 0;
     while (n < 7 && buf[n] >= '0' && buf[n] <= '9') v = v * 10u + (uint32_t)(buf[n++] - '0');
-    ric_write((ric_word() & 0x0F000000u) | (n && v - 1u < RIC_MAX ? v : 0));
+    ric_write((ric_word() & (0x0F000000u | AGC_BITS | DMR_RXB)) | (n && v - 1u < RIC_MAX ? v : 0));
 }
 
 /* ---- menu number of item 207 ----
@@ -332,13 +373,13 @@ void menu_voice(uint32_t a, uint32_t group, uint32_t sub, uint32_t n)   /* repla
 }
 
 /* ---- label getter hook (0xC0000238: ldr r3,[pc,#0]; bx r3; .word t0_label|1) ---- */
-static const char t0_ext[18][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "Hotspot / Terminal", "P25 NAC",
+static const char t0_ext[21][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "Hotspot / Terminal", "P25 NAC",
                                       "DMR Color Code", "Digipeater", "Digipeat(MyCall)", "UIcheck", "UIdigipeat",
                                       "UIdigi Aliases", "UIflood", "UIflood Alias", "UIfloodSubstitution", "UItrace",
-                                      "UItrace Alias" };
+                                      "UItrace Alias", "Digital Audio", "Voice AGC", "DMR RX" };
 void t0_label(char *dst, int idx)
 {
-    const char *s = (idx >= 0x7F00 && idx < 0x7F12) ? t0_ext[idx - 0x7F00]
+    const char *s = (idx >= 0x7F00 && idx < 0x7F15) ? t0_ext[idx - 0x7F00]
                   : (const char *)0xc000026cu + idx * 0x28 + (LANG() == 1 ? 0x14 : 0);
     MEMCPY(dst, s, 0x14);
 }
@@ -403,6 +444,18 @@ __asm__(
     "    .hword 208, 0x7F08\n"
     "    .byte 9, 0, 0, 0\n"
     "    .text\n");
+/* ---- Digital group: a 6th submenu, 65x "Digital Audio" = item 217 (re/menu_notes.md option B) ----
+ * The Digital submenu array (5 x 8 B at 0xC0150384) is copied with the new entry; the group entry's pointer and count are
+ * patched (Makefile); menu_group puts items 217, 218 in group 5. */
+__asm__(
+    "    .section .rodata.dig_subs, \"a\"\n"
+    "    .balign 4\n"
+    "    .global dig_subs\n"
+    "dig_subs:\n"
+    "    .incbin \"" MENU_SRC "\", 0x150384, 40\n"
+    "    .hword 217, 0x7F12\n"
+    "    .byte 2, 0, 0, 0\n"
+    "    .text\n");
 #define MENU_GROUPS ((const volatile uint16_t *)0xc012f07cu)   /* 9 x 12 B, first item at +0 */
 #define MENU_CUR_GROUP (*(volatile uint8_t *)0xc235e332u)
 int menu_group(void)
@@ -410,6 +463,7 @@ int menu_group(void)
     uint32_t item = cur_item();
     int g = 8;
     if (item >= 208 && item <= 216) g = 4;
+    else if (item == 217 || item == 218) g = 5;
     else while (g > 0 && MENU_GROUPS[g * 6] > item) g--;
     MENU_CUR_GROUP = (uint8_t)g;
     ((void (*)(uint32_t))0xc0037d79u)(5);
