@@ -42,7 +42,8 @@ typedef struct {
     uint8_t meter;                     /* lit segments 0..13 */
     char meter_txt[12];
     uint8_t state;                     /* SK_IDLE / SK_RX / SK_TX */
-    char call[12];                     /* caller (shown instead of the frequency), "" = none */
+    char call[14];                     /* caller (shown instead of the frequency; D-STAR up to 8 + "/" + 4),
+                                          "" = none */
     char sub[32];                      /* caller's name / location / talkgroup line */
 } sk_band_t;
 
@@ -60,10 +61,11 @@ typedef struct {
 void sk_render(uint16_t *fb, const sk_state_t *s);
 
 /* menus: the group grid (stock display mode 5), lists (subgroups, items: mode 1 / 4) and the value editor */
-enum { SK_M_GRID, SK_M_LIST, SK_M_EDIT, SK_M_VALUE, SK_M_TEXT, SK_M_MSG };   /* VALUE: one value, large (row[0].label);
+enum { SK_M_GRID, SK_M_LIST, SK_M_EDIT, SK_M_VALUE, SK_M_TEXT, SK_M_MSG, SK_M_POP };   /* VALUE: one value, large (row[0].label);
                                                                        TEXT: text entry (text, cur); MSG: a message
                                                                        (confirmations): row[].label lines, .flags 2 =
-                                                                       centred */
+                                                                       centred; POP: a received message / page
+                                                                       (title the sender, num the time, text) */
 #define SK_MROWS 6
 enum { SK_R_MORE = 1, SK_R_CHECK = 2, SK_R_BOX_ON = 4, SK_R_BOX_OFF = 8, SK_R_USE = 16 };   /* chevron, current value,
                                                                        checkbox, the "USE" badge (Packet Path) */
@@ -77,7 +79,7 @@ typedef struct {
 typedef struct {
     uint8_t kind;                      /* SK_M_GRID / SK_M_LIST / SK_M_EDIT */
     char title[48];                    /* "Menu", "TX/RX  .  RX", "Beat Shift" */
-    char num[8];                       /* stock menu number: "1--", "10-", "101" */
+    char num[10];                      /* stock menu number: "1--", "10-", "101" */
     uint8_t sel;                       /* grid: group 0..8; lists: the selected row of row[], 0xFF none */
     uint8_t two;                       /* lists: two lines per row (label, value below), 3 rows */
     uint8_t grid;                      /* grid: 0 the menu groups, 1 the Digital Function Menu */
@@ -90,7 +92,7 @@ typedef struct {
     uint8_t gauge, level, level2;      /* VALUE: 1 slider (level 0..100 from the left), 2 battery (level %), 3 range
                                           (Programmable VFO: row[0..1].label the ends, flags 1 = being edited, row[2]
                                           .label the unit, level..level2 the range within row[0..1].value, the limits) */
-    char text[64];                     /* TEXT: the text being entered */
+    char text[96];                     /* TEXT: the text being entered; POP: the message */
     uint8_t cur;                       /* TEXT: cursor position */
     const uint16_t *img;               /* lists: an image shown below the rows (SK_IMG_W x SK_IMG_H), 0 none */
     uint32_t img_sum;                  /* its pixels' checksum (a new image is a new frame) */

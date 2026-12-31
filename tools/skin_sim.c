@@ -166,6 +166,12 @@ static void menus(const char *dir)
     strcpy(m.row[0].value, "410"); strcpy(m.row[1].value, "470"); m.level = 33; m.level2 = 66;
     strcpy(m.key_l, "Back"); strcpy(m.key_r, "OK");
     msave(dir, 20, &m);
+    memset(&m, 0, sizeof m);           /* 21: a page in the message pop-up */
+    m.kind = SK_M_POP; strcpy(m.title, "Page  \xb7  12345"); strcpy(m.num, "12:28 PM"); m.sel = 0xFF;
+    strcpy(m.text, "OpenD74: POCSAG pager on the TH-D74"); strcpy(m.key_l, "Back"); strcpy(m.key_r, "Detail");
+    msave(dir, 21, &m);
+    strcpy(m.title, "Message  \xb7  N0CALL-7"); strcpy(m.num, "14:14"); strcpy(m.text, "Hello from the field day site, 20 m is open to Europe, come and join us at the club tent");
+    msave(dir, 22, &m);
 }
 
 int main(int argc, char **argv)

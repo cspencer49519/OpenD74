@@ -455,7 +455,7 @@ static void amp_sync(int want)
 }
 static void amp_check(void) { amp_sync(call_live && !call_tag && call_band >= 0 ? call_band : -1); }
 
-/* the current / last call for the main screen (skin.c): kind 0 DMR, 1 YSF, 2 NXDN, 3 M17, 4 P25 */
+/* the current / last call for the main screen (skin.c): kind 0 DMR, 1 YSF, 2 NXDN, 3 M17, 4 P25, 5 a POCSAG page */
 struct sk_call_s { uint8_t live, band, kind, hh, mm; char call[12], sub[32], dst[24]; uint32_t secs; } sk_call;
 static void skc_text(char *d, unsigned n, const char *q) { unsigned i; for (i = 0; i + 1 < n && q && q[i]; i++) d[i] = q[i]; d[i] = 0; }
 uint32_t ui_rx_mode(uint32_t band) { return rx_mode(band & 1u); }
@@ -809,6 +809,13 @@ static void page_done(void)
     for (i = 0; i < pg_len && p < call_body + sizeof call_body - 1; i++) *p++ = pg_text[i];
     *p = 0;
     call_tag = "PG"; call_band = band; call_live = 0;
+    {   /* the main screen's last call (skin.c): "PG1234567  PAGE  14:11" */
+        char who[12], *q = put_s(who, "PG");
+        put_dec(q, pg_ric);
+        skc_set(5, who, call_body, "");
+        TIME_GET(t, 1);
+        sk_call.hh = t[3]; sk_call.mm = t[4]; sk_call.secs = 0;
+    }
     call_post();
     DISP_REFRESH();
     LAMP_REQUEST(0, 0);

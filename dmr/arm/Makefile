@@ -96,9 +96,9 @@ STACK_PATCHES = --half c01513e0=0800:0200 --word c01513e4=com_stack:c235573c --w
 # step dispatcher calls and the PA-on call go through mmdvm.c; with mmdvm_term off they call the stock functions
 # version shown on the radio (version.c): version getter c006a72c -> ldr r3,[pc,#0]; bx r3; .word fw_version
 VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730=fw_version:24092500 \
-	--bytes c00000a0=56302e303862202020202020202020:56312e31312e303030202020202020 \
+	--bytes c00000a0=56302e303863202020202020202020:56312e31312e303030202020202020 \
 	--bl c002b0d2=stock_version:c0027a50 --bl c00b6200=stock_version:c0027a50
-# (header version field "V1.11.000" -> "V0.08b": bootloader "Current Version" + update-protocol compare;
+# (header version field "V1.11.000" -> "V0.08c": bootloader "Current Version" + update-protocol compare;
 #  CAT FV and c00b6200 keep reading "V1.11.000" through stock_version)
 # dual D-STAR receive, as the TH-D75 (research/dual_dstar.md): the stock DSP already runs a D-STAR receiver and an
 # AMBE decoder per band and mixes both; only these UI-task checks keep the second band out of DV/DR. DV is allowed

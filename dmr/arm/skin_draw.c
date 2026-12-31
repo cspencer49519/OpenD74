@@ -162,7 +162,8 @@ static void top_card(const sk_band_t *b)
         text_r(&font_s11, 217, y0 + 6, b->state == SK_TX ? "TX" : "RX", c);
     }
     if (b->call[0]) {
-        text(&font_call, 11, y0 + 17, b->call, SK_TXT, 230);
+        if (text_w(&font_call, b->call) <= 219) text(&font_call, 11, y0 + 17, b->call, SK_TXT, 230);
+        else text(&font_mid, 12, y0 + 23, b->call, SK_TXT, 230);   /* a long one (8-character call + suffix) */
         x = text_r(&font_m12, 228, y0 + 47, b->freq, SK_DIM);
         text(&font_m12, 12, y0 + 47, b->sub, SK_TEAL, 228 - x - 6);
     } else {
@@ -422,6 +423,33 @@ static void m_msg(const sk_menu_t *m)         /* a message (confirmations): its 
     }
 }
 
+static void m_pop(const sk_menu_t *m)         /* a received message / page: the text word-wrapped on a card */
+{
+    const sk_font_t *f = text_w(&font_mid, m->text) <= 4 * 212 ? &font_mid : &font_m13;
+    const int x0 = 14, xm = 226, lh = f->ascent + f->descent + 5;
+    const char *s = m->text;
+    int y = 40, lines = 0;
+    rrect(4, 30, 235, 156, 12, SK_CARD);
+    rrect(4, 30, 9, 156, 3, SK_BLUE);
+    while (*s && y + lh <= 154 && lines < 7) {
+        char ln[64];
+        int n = 0, cut = -1, w;
+        while (*s == ' ') s++;
+        while (s[n] && n < 63) {                       /* the longest run of words that fits */
+            ln[n] = s[n]; ln[n + 1] = 0;
+            if (text_w(f, ln) > xm - x0) break;
+            if (s[n] == ' ') cut = n;
+            n++;
+        }
+        if (s[n] && cut > 0) n = cut;                  /* break at the last blank (a long word is cut) */
+        if (n == 0) n = 1;
+        ln[n] = 0;
+        w = text(f, x0, y, ln, SK_TXT, xm);
+        (void)w;
+        s += n; y += lh; lines++;
+    }
+}
+
 static void m_keys(const sk_menu_t *m)
 {
     sk_pill_t p;
@@ -448,6 +476,7 @@ void sk_menu_render(uint16_t *buf, const sk_menu_t *m)
     else if (m->kind == SK_M_VALUE) m_value(m);
     else if (m->kind == SK_M_TEXT) m_text(m);
     else if (m->kind == SK_M_MSG) m_msg(m);
+    else if (m->kind == SK_M_POP) m_pop(m);
     else m_list(m);
     m_keys(m);
 }

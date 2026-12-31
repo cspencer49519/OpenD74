@@ -73,10 +73,14 @@ uint32_t skin_mpass, skin_mflush, skin_mhold_to;   /* debug: stock blits passed 
                                                      redraws flushed as stock frames; held redraws that timed out */
 uint32_t skin_mpass_id[8];             /* debug: message id | mode << 24 being handled when such a blit passed */
 uint16_t skin_mpass_r[8][4];           /* debug: its rect x, y, w, h */
+uint32_t skin_mflush_why[8];           /* debug: why a held redraw went stock: bit 0 other, 1 title seen, 2 list, 3 item
+                                          list, 4 rows, 5 text entry; mode << 8; message id low 16 << 16 */
 static uint32_t cur_id;                /* the display message being handled */
 struct skin_olog { uint32_t img; uint16_t x, y, w, h; } skin_olog[16];   /* debug: the last such blits */
 uint8_t skin_dv_live[2];              /* D-STAR call being received per band (dualdv.c events) */
-static struct { char my[14], ur[9], msg[21]; } dv[2];   /* from the ED0102 payloads (research/arm_modes_ui.md Q3) */
+static struct { char my[14], ur[9], msg[21]; } dv[2];
+static uint8_t nm_vm[2];                /* VFO / memory state and channel of each band when its name line was posted */
+static uint16_t nm_ch[2];   /* from the ED0102 payloads (research/arm_modes_ui.md Q3) */
 
 static uint16_t buf[2][SK_W * SK_H] __attribute__((aligned(4)));
 static int cur, lcd_ours, in_refresh, in_own, queued, fb_dirty;
@@ -107,6 +111,7 @@ uint32_t skin_wlog_n;
 
 static char *put_s(char *p, const char *q);
 static char *put_u(char *p, uint32_t v, int min);
+static char *put_hm(char *p, unsigned hh, unsigned mm);
 static void copy_s(char *d, const char *s, int n) { int i; for (i = 0; i < n - 1 && s[i]; i++) d[i] = s[i]; d[i] = 0; }
 /* stock soft-key ids (msg 0x6000e1, u16 left / right; images 0xC0132FF8[id]) as text; 0x44 bar only, 0x45 none */
 static const char *const softkey[0x44] = {
@@ -144,6 +149,7 @@ static struct {
     uint32_t r_val[4];
     uint8_t bal_have, bal_a, bal_b, batt_have;   /* Balance (0x600241: [1] A, [2] B), Battery Level (0x600201) */
     uint8_t t_have, t_cur;            /* text entry (0x600281: +4 cursor, +8 text) */
+    uint8_t pop;                      /* a message pop-up (mode 0x20, its first row has the message icon 0x1c) */
     uint8_t g_have, g_centre;         /* message (0x6001d1: +4 align per line, 2 = centred (bit n), +28 six line texts) */
     char g_line[6][28];
     char t_text[64];
@@ -209,13 +215,14 @@ static void screen_reset(void)
     int k;
     for (k = 1; k < MW_T; k++) mw.seen[k] = 0;
     mc.other = mc.chk_set = mc.l_have = mc.i_have = mc.i_ours = mc.bal_have = mc.batt_have = mc.t_have = 0;
-    mc.l_use = mc.img_have = mc.g_have = mc.r_have = 0;
+    mc.l_use = mc.img_have = mc.g_have = mc.r_have = mc.pop = 0;
     mc.key[0] = mc.key[1] = 0x45;
 }
 
 static void menu_widget(const uint8_t *w, const char *t)
 {
     unsigned type = w[0], row = w[6];
+    int k;
     char b[40];
     if (type >= MW_T || row >= MW_R) return;
     raw_copy(b, t, sizeof b);
@@ -226,6 +233,10 @@ static void menu_widget(const uint8_t *w, const char *t)
     mw.hl[type][row] = w[15]; mw.fl[type][row] = w[4];
     mw.seen[type] |= (uint8_t)(1u << row);
     if (has_cr(t, 40)) mw.use[type] |= (uint8_t)(1u << row); else mw.use[type] &= (uint8_t)~(1u << row);
+    if (type == 3 && row == 0 && DISP_MODE == 0x20) {   /* message pop-up: " \x1c\x1aPG12345   14:14" */
+        for (k = 0; k < 4 && t[k] && t[k] != 0x1c; k++) ;
+        mc.pop = k < 4 && t[k] == 0x1c;
+    }
 }
 
 static int hidden(int it)                                 /* as c012ecb4: model-only items */
@@ -273,11 +284,19 @@ void skin_mlist(uint8_t *p)
 
 /* display task, before each message: which menu screen is up; after it: what it showed */
 static int menu_up(uint32_t m);
+static uint32_t flush_n;
+static void to_stock(uint32_t m)       /* a held redraw ended on a screen we do not draw: stock's frame goes out */
+{
+    mc.flush = 1;
+    skin_mflush_why[flush_n++ & 7u] = (uint32_t)mc.other | (mw.seen[0] & 1u) << 1 | (uint32_t)mc.l_have << 2 |
+        (uint32_t)mc.i_have << 3 | (mw.seen[3] ? 1u : 0u) << 4 | (uint32_t)mc.t_have << 5 | (m & 0xFFu) << 8 |
+        (cur_id & 0xFFFFu) << 16;
+}
 static void menu_pre(uint32_t m)
 {
     if (m == 5) { mc.session = 1; mc.from_main = 0; }   /* the menu grid / Digital Function Menu */
     else if (m == 0) mc.session = mc.hold = mc.flush = 0;
-    else if (!mc.session && (m == 1 || m == 2 || m == 4)) { mc.session = 1; mc.from_main = 1; }   /* a list or editor
+    else if (!mc.session && (m == 1 || m == 2 || m == 4 || m == 0x20)) { mc.session = 1; mc.from_main = 1; }   /* a list or editor
                                                   opened from the main screen (Memory Channel List: OK on a channel) */
     if (m != mc.mode) {
         mc.mode = (uint8_t)m; screen_reset(); mw.seen[0] = 0; mw.t[0][0][0] = 0;
@@ -294,7 +313,7 @@ static void menu_post(const uint8_t *msg, uint32_t m)
     switch (id) {
     case 0x6000e1u:                   /* the soft keys: the last message of a stock redraw */
         mc.key[0] = *(const uint16_t *)pl; mc.key[1] = *(const uint16_t *)(pl + 2);
-        if (mc.hold) { mc.hold = 0; if (!menu_up(m)) mc.flush = 1; }
+        if (mc.hold) { mc.hold = 0; if (!menu_up(m)) to_stock(m); }
         return;
     case 0x600191u:
         mc.l_total = *(const uint16_t *)pl; mc.l_top = *(const uint16_t *)(pl + 2);
@@ -364,6 +383,10 @@ static void menu_post(const uint8_t *msg, uint32_t m)
     case 0x6000f1u: case 0x600031u: case 0x600071u: case 0x600081u: case 0x6000b1u: case 0x6000c1u:
     case 0x600151u: case 0x600131u: case 0x600021u:
         return;
+    case 0x600011u: case 0x600041u: case 0x600141u:   /* the pop-up's layers and icons (envelope, arrow) */
+        if (m == 0x20) return;
+        mc.other = 1;
+        return;
     default:                          /* something we do not draw (text entry 0x600281, graphics, ...): stock */
         mc.other = 1;
         return;
@@ -374,6 +397,7 @@ static int menu_up(uint32_t m)
 {
     if (!mc.session) return 0;
     if (m == 5) { const char *q = mw.t[1][0]; while (*q == ' ') q++; return *q >= '1' && *q <= '9'; }
+    if (m == 0x20) return !mc.other && mc.pop && (mw.seen[3] & 1u);
     if (m != 1 && m != 2 && m != 4) return 0;
     return !mc.other && (mw.seen[0] & 1u) && (mc.l_have || mc.i_have || mw.seen[3] || mc.batt_have || mc.t_have ||
                                               mc.g_have || mc.r_have);
@@ -400,11 +424,38 @@ static void menu_build(sk_menu_t *o)
         if (mc.key[k] < 0x44) copy_s(k ? o->key_r : o->key_l, softkey[mc.key[k]], sizeof o->key_l);
     trim_copy(title, mw.t[0][0], sizeof title);
     if (mw.seen[1] & 1u) trim_copy(o->num, mw.t[1][0], sizeof o->num);
-    if (!o->num[0] && m != 5 && !mc.dfm && !mc.from_main && MENU_GROUP < 9 && MENU_CUR[0] < 10 && MENU_CUR[2] < 10) {   /* the item's menu number */
+    if (!o->num[0] && m != 5 && m != 0x20 && !mc.dfm && !mc.from_main && MENU_GROUP < 9 && MENU_CUR[0] < 10 && MENU_CUR[2] < 10) {   /* the item's menu number */
         o->num[0] = (char)('1' + MENU_GROUP); o->num[1] = (char)('0' + MENU_CUR[0]); o->num[2] = (char)('0' + MENU_CUR[2]);
         o->num[3] = 0;
     }
     if (mw.seen[4] & 1u) trim_copy(o->foot, mw.t[4][0], sizeof o->foot);
+    if (m == 0x20) {                           /* a received message / page: sender and time from the first row, the
+                                                  text from rows 1..5 (stock cuts it every 19 characters) */
+        char h[40], *q = o->text, *e = o->text + sizeof o->text - 1;
+        const char *w, *last = 0;
+        o->kind = SK_M_POP; o->sel = 0xFF;
+        trim_copy(h, mw.t[3][0], sizeof h);
+        for (k = 0; h[k] && h[k] != ' '; k++) ;
+        w = h + k; while (*w == ' ') w++;
+        if (h[k]) h[k] = 0;
+        for (; *w; w++) if (w[0] == ':' && w[-1] >= '0' && w[-1] <= '9') last = w;   /* "14:14" */
+        if (h[0] == 'P' && h[1] == 'G' && h[2] >= '0' && h[2] <= '9') { p = put_s(o->title, "Page  \xb7  "); copy_s(p, h + 2, 20); }
+        else { p = put_s(o->title, "Message  \xb7  "); copy_s(p, h, 24); }
+        if (last && last[1] >= '0' && last[1] <= '9' && last[2] >= '0' && last[2] <= '9') {   /* in the clock's own style */
+            const char *d = last;
+            unsigned hh = 0, mul = 1;
+            while (d > h && d[-1] >= '0' && d[-1] <= '9' && mul < 100u) { hh += (unsigned)(d[-1] - '0') * mul; mul *= 10u; d--; }
+            if (hh < 24) put_hm(o->num, hh, (unsigned)(last[1] - '0') * 10u + (unsigned)(last[2] - '0'));
+        }
+        for (k = 1; k < MW_R; k++) {
+            const char *r = mw.t[3][k];
+            if (!(mw.seen[3] & (1u << k))) continue;
+            while (*r && q < e) { if (!(*r == ' ' && (q == o->text || q[-1] == ' '))) *q++ = *r; r++; }
+        }
+        while (q > o->text && q[-1] == ' ') q--;
+        *q = 0;
+        return;
+    }
     if (m == 5) mc.dfm = str_eq(title, "Digital Function Menu");
     if (m == 5 && mc.dfm) {                    /* F, MODE on a DV / DR channel */
         uint32_t b = DISP_SEL & 1u;
@@ -576,6 +627,10 @@ void skin_widget(uint8_t *w, const uint8_t *rg)
     /* a post from column 0 is the whole line: cut the tail of a longer earlier text ("Ch 2" after
        "Group Link Scan" showed "Ch 2up Link Scan") */
     if (col == 0 || !skin_wtxt[type][row][col + i]) skin_wtxt[type][row][col + i] = 0;
+    if (row == 0 && (type == 1 || type == 4 || type == 6 || type == 10)) {   /* a band's name line: what it was for */
+        unsigned b = type == 4 || type == 10;
+        nm_vm[b] = VM_STATE(b); nm_ch[b] = MEM_CH(b);
+    }
 }
 
 /* ---- text helpers ---- */
@@ -587,6 +642,15 @@ static char *put_u(char *p, uint32_t v, int min)
     do { t[n++] = (char)('0' + v % 10u); v /= 10u; } while (v || n < min);
     while (n) *p++ = t[--n];
     *p = 0;
+    return p;
+}
+/* "16:16", or "4:16 PM" with the 12 hour clock; at most 8 characters */
+static char *put_hm(char *p, unsigned hh, unsigned mm)
+{
+    unsigned h = hh, h12 = UI_SET(0) == 1 || CLOCK_12H;
+    if (h12) { h %= 12u; if (!h) h = 12; }
+    p = put_u(p, h, h12 ? 1 : 2); *p++ = ':'; p = put_u(p, mm, 2);
+    if (h12) p = put_s(p, hh < 12 ? " AM" : " PM");
     return p;
 }
 static char *put_n(char *p, const volatile uint8_t *q, int n)                 /* trimmed, printable */
@@ -641,7 +705,7 @@ static void add_pill(sk_band_t *b, const char *t, uint16_t bg, uint16_t fg)
 struct sk_call_s { uint8_t live, band, kind, hh, mm; char call[12], sub[32], dst[24]; uint32_t secs; };
 extern struct sk_call_s sk_call;
 uint32_t ui_rx_mode(uint32_t band);   /* 1 DMR 2 YSF 3 NXDN 4 M17 5 D-STAR 6 FM 7 P25 */
-static const char *const kind_txt[] = { "DMR", "YSF", "NXDN", "M17", "P25" };
+static const char *const kind_txt[] = { "DMR", "YSF", "NXDN", "M17", "P25", "PAGE" };
 
 static const char *mode_txt(uint32_t b, int *digital)
 {
@@ -668,6 +732,10 @@ static void band_state(sk_band_t *o, uint32_t b, int top)
     int i, dig, lvl = ((smv >> 1) & 3u) == 1u ? smv >> 8 : 0;   /* state 1 = meter drawn (c0076678), 0 = erased */
     uint32_t ch = MEM_CH(b), mem = VM_STATE(b) == 1 && ch < MEM_COUNT;
 
+    if (!scan && (nm_vm[b] != VM_STATE(b) || (VM_STATE(b) == 1 && nm_ch[b] != MEM_CH(b))))
+        nm = "";                             /* stale: posted for another channel or mode (stock does not redraw the name
+                                                line in VFO, the last channel's name stayed); ui.c's VFO target label and
+                                                a scan's kind are kept */
     p = put_s(o->label, b ? "B" : "A");
     /* stock's frequency text (TX frequency while transmitting, direct entry), else the channel record */
     if (freq_like(skin_wtxt[b ? 3 : 0][0])) copy(o->freq, skin_wtxt[b ? 3 : 0][0], sizeof o->freq);
@@ -731,7 +799,7 @@ static void band_state(sk_band_t *o, uint32_t b, int top)
         if (o->state == SK_IDLE) o->state = SK_RX;
         if (top) {
             copy(o->call, sk_call.call, sizeof o->call);
-            p = put_s(o->label, b ? "B" : "A"); p = put_s(p, "  \xb7  "); p = put_s(p, kind_txt[sk_call.kind % 5u]);
+            p = put_s(o->label, b ? "B" : "A"); p = put_s(p, "  \xb7  "); p = put_s(p, kind_txt[sk_call.kind % 6u]);
             if (sk_call.dst[0]) { p = put_s(p, "  \xb7  "); put_s(p, sk_call.dst); }
             copy(o->sub, sk_call.sub, sizeof o->sub);
         } else {
@@ -749,11 +817,7 @@ static void gather(sk_state_t *s)
     int bi = BATT_ICON;
     zero(s, sizeof *s);
     if (RTC_GET(t) == 0 && t[3] < 24 && t[4] < 60) {
-        unsigned h = t[3], h12 = UI_SET(0) == 1 || CLOCK_12H;
-        char *p = s->clock;
-        if (h12) { h %= 12u; if (!h) h = 12; }
-        p = put_u(p, h, h12 ? 1 : 2); *p++ = ':'; p = put_u(p, t[4], 2);
-        if (h12) put_s(p, t[3] < 12 ? " AM" : " PM");
+        put_hm(s->clock, t[3], t[4]);
     }
     /* stock battery image slot (status table 0xC0132C64): 18 full .. 29 empty, 30..33 charging */
     if (bi >= 18 && bi <= 29) s->batt = (uint8_t)((29 - bi) * 100 / 11);
@@ -770,13 +834,15 @@ static void gather(sk_state_t *s)
         s->low_kind = SK_RECENT;
         put_s(s->low.label, "RECENT");
         if (sk_call.call[0]) {
-            p = put_s(s->low.name, sk_call.call); p = put_s(p, "  "); p = put_s(p, kind_txt[sk_call.kind % 5u]);
-            if (!sk_call.live) { p = put_s(p, "  "); p = put_u(p, sk_call.secs / 60u, 1); *p++ = ':'; put_u(p, sk_call.secs % 60u, 2); }
-            p = put_u(s->low.freq, sk_call.hh, 2); *p++ = ':'; put_u(p, sk_call.mm, 2);
+            p = put_s(s->low.name, sk_call.call); p = put_s(p, "  "); p = put_s(p, kind_txt[sk_call.kind % 6u]);
+            if (!sk_call.live && sk_call.kind != 5u) {   /* a call's length (a page has none) */
+                p = put_s(p, "  "); p = put_u(p, sk_call.secs / 60u, 1); *p++ = ':'; put_u(p, sk_call.secs % 60u, 2);
+            }
+            put_hm(s->low.freq, sk_call.hh, sk_call.mm);
         } else put_s(s->low.name, "No calls yet");
     } else band_state(&s->low, sel ^ 1u, 0);
     if (sk_call.live && sk_call.band == sel && sk_call.dst[0]) {
-        char *p = put_s(s->foot, kind_txt[sk_call.kind % 5u]); p = put_s(p, "  \xb7  "); put_s(p, sk_call.dst);
+        char *p = put_s(s->foot, kind_txt[sk_call.kind % 6u]); p = put_s(p, "  \xb7  "); put_s(p, sk_call.dst);
     } else if (BAND_CLASS(sel) == 2 || BAND_CLASS(sel) == 3) {
         /* D-STAR routing as stock shows it: UR (widget idx 5) and RPT (idx 6) of the active side */
         const char *ur = skin_wtxt[sel ? 12 : 8][0], *rp = skin_wtxt[sel ? 13 : 9][0];
@@ -800,7 +866,7 @@ static int screen(void)
                                                   in between showed its half-drawn screen for a moment) */
         if (TICK - mc.hold_t < HOLD_MAX) return 3;
         mc.hold = 0; skin_mhold_to++;
-        if (!menu_up(m)) mc.flush = 1;
+        if (!menu_up(m)) to_stock(m);
     }
     return menu_up(m) ? 2 : 0;                 /* menus set 0xC235E2FE too */
 }
@@ -890,6 +956,10 @@ same:                                          /* no render: put our last frame 
 
 static void queue_refresh(void);
 
+struct skin_ovl { uint32_t id, img; uint16_t ref, x, y, w, h; } skin_ovl[32];   /* debug: stock blits under a
+                                                  main-screen overlay */
+uint32_t skin_ovl_n;
+
 /* c007907e's post of a rect blit (msg: +12 image descriptor, +16 image address, +36 rect) */
 void skin_post(uint8_t *msg, int len)
 {
@@ -905,6 +975,22 @@ void skin_post(uint8_t *msg, int len)
             if (img == FB_ADDR) fb_dirty = 1;
             if (!in_refresh) queue_refresh();  /* outside a refresh (blink, clock): one refresh behind it */
             return;                            /* in a refresh: skin_refresh draws once at its end */
+        }
+        if (DISP_MODE == 0 && DISP_OVERLAY) {  /* a main-screen overlay (APRS banner, lock message) stays stock */
+            const uint16_t *r = (const uint16_t *)(msg + 36);
+            struct skin_ovl *l = &skin_ovl[skin_ovl_n++ & 31u];
+            l->id = cur_id; l->img = img; l->ref = (uint16_t)in_refresh; l->x = r[0]; l->y = r[1]; l->w = r[2]; l->h = r[3];
+            if (img == FB_ADDR && r[0] == 4 && r[2] == 146 && r[3] == 12 && skin_on && UI_SET(1) != 1 && TASK_ID() == 6) {
+                uint16_t *d = (uint16_t *)FB;  /* but not stock's S-meter row of a band (the data band during a
+                                                  repeated APRS message: a black bar, then "5 7 9" over our card):
+                                                  our last frame back in its place, so screenshots match the LCD */
+                const uint16_t *sp = buf[cur ^ 1];
+                int y, x;
+                if (lcd_ours)
+                    for (y = r[1]; y < r[1] + r[3] && y < SK_H; y++)
+                        for (x = r[0]; x < r[0] + r[2] && x < SK_W; x++) d[y * SK_W + x] = sp[y * SK_W + x];
+                return;
+            }
         }
         if (mc.flush && TASK_ID() == 6) { flush_stock(); return; }   /* its rect is in the whole frame */
         if (mc.session) {
@@ -930,7 +1016,7 @@ uint32_t skin_refresh(uint8_t *msg)
     if (mc.hold && !ours && TASK_ID() == 6) {  /* stock's own refresh: its redraw is done (screens without soft keys,
                                                   "Detecting..." of Device Search, end here) */
         mc.hold = 0;
-        if (!menu_up(DISP_MODE)) mc.flush = 1;
+        if (!menu_up(DISP_MODE)) to_stock(DISP_MODE);
     }
     sc = screen();
     if (sc == 1 || sc == 2) frame();

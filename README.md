@@ -74,7 +74,7 @@ Also included:
 - **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
 - **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, Hotspot / Terminal and P25 NAC
-  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V0.08b, also shown as "Current Version" in
+  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V0.08c, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working. The NAVITRA items
   (APRS → Others 586–589), hidden by stock outside Japan, are shown on every model.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
@@ -97,9 +97,10 @@ The new main screen (host preview, placeholder callsigns) and the menu (from the
 
 More on both in [Main screen](#main-screen).
 
-The captures below show the calls of each mode on the **stock main screen** (menu 651 = Stock, and the screen of
-earlier versions). They are taken from the radio's own framebuffer over USB with `tools/thd74dbg.py shot`, while real
-calls came back from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are blanked.
+The captures below show the calls of each mode on the new main screen. They are taken from the radio's own
+framebuffer over USB with `tools/thd74dbg.py shot`, while real calls came back from hotspot parrots and echoes; the
+pages and the APRS message were sent with a HackRF. The tester's callsign, name and IDs are replaced with N0CALL /
+Jane or blanked.
 
 <table>
   <tr>
@@ -108,15 +109,15 @@ calls came back from hotspot parrots. Exceptions are marked. The tester's callsi
     <td align="center"><img src="docs/images/rx_ysf.png" width="240"><br><sub><b>YSF</b>: parrot playback, source
       callsign and DG-ID</sub></td>
     <td align="center"><img src="docs/images/rx_nxdn.png" width="240"><br><sub><b>NXDN</b>: parrot on TG 10, source
-      unit ID</sub></td>
+      unit ID (the parrot's)</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/images/rx_dmr_simulated.png" width="240"><br><sub><b>DMR</b>: private-call reply
-      from the 9990 parrot<br>(display driven with the debug command <code>ZD</code>)</sub></td>
+    <td align="center"><img src="docs/images/rx_dmr.png" width="240"><br><sub><b>DMR</b>: private-call reply
+      from the 9990 parrot,<br>with the caller's name</sub></td>
     <td align="center"><img src="docs/images/pager_line.png" width="240"><br><sub><b>POCSAG</b>: page received on
-      band B<br>(call line)</sub></td>
+      band B<br>(RECENT in single band)</sub></td>
     <td align="center"><img src="docs/images/pager_popup.png" width="240"><br><sub><b>POCSAG</b>: full text in the
-      stock<br>message pop-up</sub></td>
+      <br>message pop-up</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/tx_m17.png" width="240"><br><sub><b>Transmitting</b> M17 to the echo<br>
@@ -135,7 +136,7 @@ calls came back from hotspot parrots. Exceptions are marked. The tester's callsi
   <tr>
     <td align="center"><img src="docs/images/menu_terminal.png" width="240"><br><sub><b>Menu 997</b> Hotspot / Terminal:
       <br>MMDVM Terminal turns terminal mode on</sub></td>
-    <td align="center"><img src="docs/images/term_main.png" width="240"><br><sub><b>Terminal mode</b>: the UR line reads
+    <td align="center"><img src="docs/images/term_main.png" width="240"><br><sub><b>Terminal mode</b>: band A reads
       <br>MMDVM TERMINAL</sub></td>
     <td align="center"><img src="docs/images/term_rx.png" width="240"><br><sub><b>Host call</b> playing on band A
       <br>(test header from <code>tools/mmdvm_test.py</code>)</sub></td>
@@ -143,17 +144,18 @@ calls came back from hotspot parrots. Exceptions are marked. The tester's callsi
   <tr>
     <td align="center"><img src="docs/images/menu_hotspot.png" width="240"><br><sub><b>Menu 997</b>: MMDVM Hotspot
       <br>turns hotspot mode on</sub></td>
-    <td align="center"><img src="docs/images/hot_main.png" width="240"><br><sub><b>Hotspot mode</b>: band A in DV,
-      <br>the UR line reads MMDVM HOTSPOT</sub></td>
-    <td align="center"><img src="docs/images/ur_colorcode.png" width="240"><br><sub><b>DMR color code</b>: shown on the
-      <br>UR line when it is not 1</sub></td>
+    <td align="center"><img src="docs/images/hot_main.png" width="240"><br><sub><b>Hotspot mode</b>: band A in DV
+      <br>reads MMDVM HOTSPOT</sub></td>
+    <td align="center"><img src="docs/images/ur_colorcode.png" width="240"><br><sub><b>DMR color code</b>: shown with the
+      <br>target when it is not 1</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/menu_digi.png" width="240"><br><sub><b>APRS digipeater</b>: menus 590–598,
       <br>as on the TH-D75</sub></td>
     <td align="center"><img src="docs/images/menu_digi_flood.png" width="240"><br><sub><b>UIflood</b> settings in the
       <br>same group</sub></td>
-    <td></td>
+    <td align="center"><img src="docs/images/aprs_popup.png" width="240"><br><sub><b>APRS message</b> in the
+      <br>message pop-up</sub></td>
   </tr>
 </table>
 
@@ -514,8 +516,9 @@ Write, ...) at the bottom. Value screens get a large card (with a slider for Bal
 bar for the Programmable VFO range), text entry a card with the cursor, confirmations ("Are you sure?") a message
 card, and stock's "USE" badge and APRS symbol (Icon) are kept. The Digital Function Menu (F, MODE on a DV / DR
 channel) has tiles of its own, and the Memory Channel List (OK on a channel) and its Set Property editor are drawn the
-same way. The menu logic and the keys are stock. The F screen and the stock pop-ups (APRS message pop-up and banner,
-key-lock message) stay stock, as does any screen the renderer does not know. Not checked on the new screen yet: the
+same way, and so is the message pop-up of a page or an APRS message (sender, time and the whole text on one card).
+The menu logic and the keys are stock. The F screen and the other stock pop-ups (the banner of a repeated APRS message,
+the key-lock message) stay stock, as does any screen the renderer does not know. Not checked on the new screen yet: the
 priority-scan indicator. Switch to Stock (651) if something is missing; that turns both off. How it is drawn:
 [research/skin.md](research/skin.md).
 
@@ -756,7 +759,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the OpenD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V0.08b**.
+   **Menu → Configuration → System → 991 Version** should show **V0.08c**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -769,7 +772,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows OpenD74's version (V0.08b). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows OpenD74's version (V0.08c). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting

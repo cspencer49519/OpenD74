@@ -19,9 +19,11 @@ build/skin_font.c -o build/skin_sim`). Linked at 0xC01C0000 (SKIN region, FIRMWA
   blit only the rows that differ from the last frame. The main screen: DISP_MODE 0 (0xC235E2FC) with the overlay flag
   0xC235E2FE clear, in task 6; menus: see Menus. When a render is skipped and stock drew into the framebuffer, our
   last frame is copied back (screenshots match the LCD). F, key lock and single-band toggles pass through mode 3 (lists / F screen); the 1.2 s
-  "locked" / "unlocked" messages set 0xC235E2FE with mode 0, so stock draws them. A new APRS message sets mode
-  0x20 (full pop-up, about 14 s); a repeated one sets 0xC235E2FE (one-line banner over the top bar, "dM" + sender,
-  about 10 s), the same as with our screen off.
+  "locked" / "unlocked" messages set 0xC235E2FE with mode 0, so stock draws them. A new APRS message or a page sets
+  mode 0x20 (full pop-up, about 14 s; drawn by us, see Menus); a repeated APRS message sets 0xC235E2FE (one-line banner
+  over the top bar, "dM" + sender, about 10 s). Under that overlay stock also blits the APRS band's S-meter row
+  (x 4, w 146, h 12: a black fill, then its "5 7 9" scale) over our card; that rectangle is swallowed and our last
+  frame put back into the framebuffer in its place (debug log skin_ovl: every stock blit under a main-screen overlay).
 * Render only when the gathered state changed (byte compare with the last frame's): stock posts the S-meter, icons
   and scan text many times a second. Blits outside a refresh queue one refresh (no render of their own). During a
   scan this went from 65 renders/s and about 1.4 steps/s to about 39 renders/s and 9 steps/s (counters
@@ -48,7 +50,8 @@ build/skin_font.c -o build/skin_sim`). Linked at 0xC01C0000 (SKIN region, FIRMWA
 | battery | 0xC235E1C5 = status image slot: 18 full .. 29 empty, 30..33 charging; shown as (29 - slot) * 100 / 11 % (steps of ~9 %), green while charging, red at 15 % or less |
 | clock | `c003b328(buf)` = 0 ok, buf[3] hour, buf[4] minute. Stock always sends format 0 (24 h); GPS sets the RTC with the time zone |
 | D-STAR RX | dualdv.c wrappers of ED0002 (start) / ED0102 (subtype 1/8 header: MY +2, suffix +10, UR +0x1e; 2 = message +0x26) / ED0302 (end); payload = *msg + 0xC |
-| our modes' calls | `sk_call` (ui.c), filled by ui_dmr / ui_ysf / ui_nxdn / ui_m17 / ui_p25 |
+| our modes' calls | `sk_call` (ui.c), filled by ui_dmr / ui_ysf / ui_nxdn / ui_m17 / ui_p25 / page_done (kind 5, "PG" + RIC) |
+| band name | the name widget (type 1 / 4 row 0, also 6 / 10) is used only while it belongs to what the band is on: `nm_vm[b]` / `nm_ch[b]` record VFO/memory and the channel when it was posted (a channel's name stayed after going to VFO); ui.c's DMR target label in VFO is posted the same way |
 | TX | trim.c tx_freq / tx_off -> skin_tx_band |
 
 ## Settings (Digital > 65x "OpenD74", items 217..218, list editors 139 / 140)
@@ -93,6 +96,13 @@ know (`mc.other`) leaves the screen stock. The kind follows from the data: grid;
 skin_mlist made); a subgroup list (state [4] = 0x5F, or the title is the grid's group name: chevrons); an option list
 of a kind-0 item (its title is the item's label: the row the cursor starts on gets the tick); checkboxes; two-line
 lists; widget rows (one row = a large value card, several = rows, value lines joined); text entry; message; range.
+
+**Message pop-up (mode 0x20).** A page or a new APRS message: 0x600141 / 0x600011 / 0x600041 (icons, ignored here),
+then type-3 text rows: row 0 " \x1c\x1a" + sender ("PG" + RIC for a page) + the time "hh:mm", rows 1..5 the text cut
+every 19 characters; soft keys Back / Detail. With 0x1c in row 0 (`mc.pop`) the session starts from the main screen
+and we draw a card: title "Page · RIC" or "Message · sender", the time (12 / 24 h as the clock) in the pill, the rows
+joined (runs of blanks collapsed) and wrapped by word, in the mid font if four lines hold it, else the 13 px one.
+Other mode-0x20 screens stay stock.
 
 **Hold.** A stock redraw is a burst of messages (0x600151 / 0x600031 first, the soft keys last), and a refresh in the
 middle of it used to show stock's half-drawn screen for one frame when scrolling fast. From 0x600151 / 0x600031 (and a

@@ -3,6 +3,23 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## V0.08c (2026-12-31)
+
+### Changed
+- **Pages and APRS messages get the new look**: the message pop-up is drawn as a card with the sender ("Page · RIC"
+  or "Message · callsign"), the time and the whole text wrapped by word (stock cuts it every 19 characters). Back and
+  Detail stay. A received page is also the last call, so single band shows it under RECENT.
+- Times in the pop-up and under RECENT follow the 12 hour clock setting, like the clock in the top bar.
+- README screenshots retaken on the new main screen and menu; the DMR one is now a real parrot call.
+
+### Fixed
+- A repeated APRS message (stock shows a banner instead of the pop-up) let stock's S-meter bar of the APRS band through
+  over the main screen: a black bar, then a green "5 7 9" scale over the band's name.
+- A D-STAR caller with a long call and a suffix (e.g. 8 characters + "/TEST") was cut after 11 characters; it now shows
+  whole, in a smaller font when it does not fit the large one.
+- In VFO mode the band could keep showing a memory channel's name after leaving the channel; the name is only shown
+  while it belongs to what the band is on (the DMR target label in VFO still shows).
+
 ## V0.08b (2026-12-31)
 
 ### Changed
