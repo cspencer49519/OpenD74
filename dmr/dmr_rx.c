@@ -27,6 +27,7 @@
 #endif
 
 #define BS_VOICE_SYNC  0x755FD7DF75F7ULL     /* BS-sourced voice; BS data = symbol-negated */
+#define MS_VOICE_SYNC  0x7F7D5DD57DFDULL     /* MS-sourced (radios, simplex hotspots), same rule. Uncorrelated with BS */
 #ifndef DMR_SYNC_THR
 #define DMR_SYNC_THR   0.86f                 /* real syncs ~0.98; noise false-hit rate ~2.7/s at 0.80 */
 #endif
@@ -390,10 +391,22 @@ RX_COLD static void cach_tact(dmr_rx_t *rx, uint32_t ts, int sign)
     rx->cach_ts = ts; rx->cach_tc = tc; rx->cach_new = 1;
 }
 
+/* sync pattern to look for, all receivers: 0 = BS (repeaters, duplex hotspots), 1 = MS (radios, simplex hotspots) */
+static int ms_sync;
+RX_SMALL void dmr_rx_ms_sync(int on)
+{
+    int i;
+    ms_sync = on;
+    for (i = 0; i < 24; i++) {               /* only 01 = +3 and 11 = -3 occur in a sync */
+        sync_sym[i] = ((on ? MS_VOICE_SYNC : BS_VOICE_SYNC) >> (47 - 2 * i)) & 1u ? -3 : 3;
+        sync_symf[i] = (float)sync_sym[i];
+    }
+}
+
 RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2)
 {
     int i;
-    cach_tact(rx, ts, sign);
+    if (!ms_sync) cach_tact(rx, ts, sign);        /* no CACH between MS bursts */
     /* polarity check: same-sign syncs 60 ms apart (same slot; the other slot's
        syncs interleave at 30 ms, so look at the last two) are data/idle bursts */
     if (sign > 0) {
@@ -494,11 +507,7 @@ RX_COLD void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void 
     rx->pol = 1.0f;
     init_pay_off();
     cc_tables();
-    for (i = 0; i < 24; i++) {
-        unsigned d = (unsigned)((BS_VOICE_SYNC >> (46 - 2 * i)) & 3u);
-        sync_sym[i] = (signed char)(d == 1 ? 3 : d == 0 ? 1 : d == 2 ? -1 : -3);
-        sync_symf[i] = (float)sync_sym[i];
-    }
+    dmr_rx_ms_sync(0);
 }
 
 void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n)

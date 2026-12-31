@@ -565,7 +565,8 @@ Files live in `/KENWOOD/TH-D74/DMR/` on the radio's microSD:
 ### Hotspot notes
 
 Tested with an MMDVM duplex hotspot.
-- **DMR:** tested on a duplex hotspot (BrandMeister). Simplex hotspots are untested.
+- **DMR:** tested on a duplex hotspot (BrandMeister). On a simplex hotspot
+  (openSPOT3, 997 = DMR Simplex) receiving works, but transmitting to it doesn't yet.
 - **NXDN:** needs a matching RAN.
 - **M17:** needs an M17-capable stack, because upstream MMDVMHost dropped M17. Examples: WPSD, or an M17 gateway.
 - **P25:** enable P25 in the hotspot (Pi-Star: P25 Mode + P25 Network). The radio's NAC (menu 998) must match the

@@ -110,6 +110,7 @@ typedef struct {
 
 void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void *ctx);
 void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n);
+void dmr_rx_ms_sync(int on);         /* sync pattern, all receivers: 0 = BS (default), 1 = MS (simplex) */
 void dmr_rx_restart(dmr_rx_t *rx);   /* after skipping input (idle band) */
 /* a clean 33-byte burst from an MMDVM host (terminal mode): voice (burst 0 = A .. 5 = F) -> voice_cb; a data burst
    (voice = 0) with an LC header / terminator -> lc_cb */

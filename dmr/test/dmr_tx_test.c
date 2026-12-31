@@ -263,6 +263,32 @@ int main(int argc, char **argv)
             if (!noisy && cc_bad) bad++;
         }
     }
+    /* 5: MS syncs (simplex): received with the MS pattern selected, silent with the BS one */
+    {
+        int ms;
+        for (ms = 0; ms < 2; ms++) {
+            static dmr_tx_t t;
+            static dmr_rx_t rx;
+            int16_t blk[24];
+            int nblk;
+            rx_frames = rx_match = 0; rx_lc[1] = rx_lc[2] = 0; pi_tx = 0; rx_first = -1;
+            setup(&t, 0);
+            dmr_tx_start(&t);
+            dmr_rx_init(&rx, on_voice, NULL, NULL);
+            dmr_rx_ms_sync(ms);
+            rx.lc_cb = on_lc; rx.cc_want = 1;
+            for (nblk = 0; nblk < 2 * 2000 * 3; nblk++) {
+                if (nblk == 2 * 2000 * 2) dmr_tx_stop(&t);
+                dmr_tx_render(&t, blk, 24);
+                for (i = 0; i < 24; i++) blk[i] = (int16_t)(blk[i] - 2800);
+                dmr_rx_process(&rx, blk, 24);
+            }
+            printf("MS-sync call, %s pattern: voice frames %ld (%ld match), LC hdr %d term %d, colour code %d\n",
+                   ms ? "MS" : "BS", rx_frames, rx_match, rx_lc[1], rx_lc[2], rx.cc_rx);
+            if (ms ? !rx_frames || rx_match < (long)t.n_vframes || !rx_lc[1] || rx.cc_rx != 1 : rx_frames != 0) bad++;
+        }
+        dmr_rx_ms_sync(0);
+    }
     printf(bad ? "FAIL\n" : "PASS\n");
     return bad != 0;
 }

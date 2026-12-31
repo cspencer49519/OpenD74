@@ -321,6 +321,23 @@ COLD static void fofs_publish(void)                 /* (Os and O2: internal comp
     }
 }
 
+/* menu 997 = DMR Simplex: a simplex hotspot may send MS syncs or BS syncs. Look for each in turn (384 ms, longer than
+   a voice superframe) and stay on the one that hits until 1 s without a sync. Otherwise BS only. */
+COLD SMALL static void sync_select(int simplex)
+{
+    static int ms, idle;
+    static uint32_t seen;
+    uint32_t n = rxA.n_sync_voice + rxA.n_sync_data + rxB.n_sync_voice + rxB.n_sync_data;
+    int want = ms;
+    if (n != seen) { seen = n; idle = -5; }
+    if (!simplex) want = 0;
+    else if (++idle >= 3) { idle = 0; want = !ms; }
+    if (want != ms) dmr_rx_ms_sync(ms = want);
+}
+
+#ifdef HOST
+extern uint32_t sim_txcfg[8];
+#endif
 COLD SMALL static void rxmode_read(void)
 {
     uint8_t nm[2];
@@ -329,8 +346,9 @@ COLD SMALL static void rxmode_read(void)
     volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
     const volatile uint32_t *m = (const volatile uint32_t *)RXCFG_ADDR;
     int w;
-    *l1dibar = RXCFG_ADDR; *l1diwc = 4;
+    *l1dibar = RXCFG_ADDR - 64u; *l1diwc = 20;     /* and the TX target block before it (menu 997 in its mode word) */
     for (w = 0; w < 10000 && *l1diwc; w++) ;
+    sync_select(m[-16] == 0x54524D44u && m[-15] >> 31);
     for (b = 0; b < 2; b++) nm[b] = m[0] == RXCFG_MAGIC && m[1 + b] < RXM_N ? (uint8_t)m[1 + b] : RXM_AUTO;
     {   /* [3]: DMR colour code per band (0xCC01 << 16 | B << 8 | A); older ARM firmware: none, any is received */
         uint32_t c = m[0] == RXCFG_MAGIC ? m[3] : 0;
@@ -340,6 +358,7 @@ COLD SMALL static void rxmode_read(void)
     {
         const char *e = getenv("SIM_RXM");    /* "A,B" */
         int a = 0, c = 0;
+        sync_select((int)(sim_txcfg[1] >> 31));
         if (e) sscanf(e, "%d,%d", &a, &c);
         for (b = 0; b < 2; b++) rxs[b]->cc_want = getenv("SIM_CC") ? atoi(getenv("SIM_CC")) : -1;
         nm[0] = (uint8_t)(a >= 0 && a < RXM_N ? a : 0); nm[1] = (uint8_t)(c >= 0 && c < RXM_N ? c : 0);
