@@ -3,6 +3,41 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## V0.08b (2026-12-31)
+
+### Changed
+- **Digital voice plays through the radio's own audio mixer**, as D-STAR does (after jcmerg's
+  [PR #10](https://github.com/cspencer49519/OpenD74/pull/10)). Menu 617 FM Auto Det. on DV no longer has to be on:
+  DMR, YSF, NXDN, M17 and P25 calls play with it off. Key beeps and the other band's audio now mix over a digital call
+  the way they do over D-STAR, so the beep workaround is gone.
+- **M17 is louder:** it now plays at the same level as DMR and D-STAR.
+- **M17 playback:** a 150 ms buffer and short fades where playback starts and runs dry, so a late frame no longer
+  cuts in with a hard click.
+- **Configuration → System reads 990 to 999 in order:** 992 DMR Color Code now comes after 991 Version and Reset (999)
+  is last, where it used to sit third.
+- **NAVITRA menus on every model:** APRS → Others 586 Beacon Type and 587–589 NAVITRA Group Mode, Group Code and
+  Message, which stock shows only on Japanese radios, so that group reads 580–589.
+
+### Fixed
+- The M17 decoder's underrun counter counted one gap up to four times.
+
+### Added
+- **A new main screen** (see [Main screen](README.md#main-screen)): dark rounded cards with Inter text, the active band
+  large with coloured labels for channel, mode, power, shift, tone and ATT, a segmented S-meter, a red outline while
+  transmitting, the caller in place of the frequency during a call (our modes and D-STAR), the other band or the last
+  call below, and the clock, key lock, new message, GPS, Bluetooth, SD and battery on top. SCAN, CCS / DCS and
+  APRS / NAVITRA / KISS / beacon labels. The F screen and the stock lock messages stay stock.
+- **The menu in the same style:** group tiles, subgroup and item lists with their values (six rows), option lists
+  with the current value ticked, checkboxes, two-line lists, value cards (with a slider for Balance, a gauge for
+  Battery Level and a range bar for Programmable VFO), text entry, confirmations ("Are you sure?"), stock's "USE"
+  badge and the APRS symbol on Icon, and the soft keys. The Digital Function Menu (F, MODE on a DV / DR channel), the
+  Memory Channel List (OK on a channel) and its Set Property editor are drawn the same way. Screens are shown only
+  once stock has finished drawing them, so fast scrolling no longer flashes a stock frame.
+- **The battery in percent** on the main screen in place of the icon (green while charging, red at 15 % or less).
+- **Menu Digital → 65 OpenD74:** 650 Clock Format (24 / 12 hour) and 651 Main Screen (OpenD74 / Stock, both the
+  main screen and the menu).
+- M17 receive counters for debugging: bit errors the decoder corrected per call, the worst frame, and a histogram.
+
 ## Codeplug editor hotfix: Windows (2026-12-18)
 
 The firmware is still V0.07b.

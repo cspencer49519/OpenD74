@@ -89,6 +89,20 @@ COLD void *memcpy(void *d, const void *s, unsigned n) { unsigned char *p = d; co
 #ifndef SPK_TRIM
 #define SPK_TRIM     0.7f
 #endif
+/* SPK_INJECT: our decoded voice goes into the stock mixer's band AF input (entry.S af_gate_a / af_gate_b,
+   research/mixer_inject.md, jcmerg's PR #10), where D-STAR voice goes: the stock applies volume, balance and beeps
+   and mixes in the other band. 0: the older way, spk_override writes over the finished speaker output (the other band
+   is lost while ours plays). The host build (hook_sim) keeps the older way: it has no stock mixer. */
+#ifndef SPK_INJECT
+#ifdef HOST
+#define SPK_INJECT 0
+#else
+#define SPK_INJECT 1
+#endif
+#endif
+#if SPK_INJECT
+COLD static void inj_update(int gband);
+#endif
 /* On air the decoded voice is scaled to the stock AF; these keep that loudness near what it was before 2026-12-17, when
    the decoder's level was corrected and lowered (voc.c OUT_GAIN, the 0.5 log2(L) term in ambe3600x2450.c): AMBE+2 was
    26 dB hotter (with clipping, 3 dB given up for clean peaks), IMBE 7 / 2. Codec2 (M17) is unchanged. */
@@ -96,6 +110,13 @@ COLD void *memcpy(void *d, const void *s, unsigned n) { unsigned char *p = d; co
 #define SPK_AMBE 14.0f
 #endif
 #define SPK_IMBE 3.5f
+/* Codec2 (M17): its decoder puts out the same level as voc.c, so through the mixer it gets AMBE+2's gain (at 1.0 it
+   played 23 dB below DMR: "very low volume" on the M17 echo, 2026-12-26). trm_meter[1] measures it on live key-ups. */
+#if SPK_INJECT
+#define SPK_C2 SPK_AMBE
+#else
+#define SPK_C2 1.0f
+#endif
 #ifndef BURST_OK_ERR
 #define BURST_OK_ERR 0.30f         /* max mean squared slicing error for a voice burst to claim the vocoder */
 #endif
@@ -1052,6 +1073,7 @@ COLD SMALL static void init_all(void)
     inited = 1;
 }
 
+#if !SPK_INJECT
 /* ---------------- stock beeps on digital channels ----------------
    The stock DSP mixes its beeps into the speaker AF before dmr_txpack; on a digital channel our voice override / mute
    then erases them (key beeps, TOT, APRS, the walk's talk-permit). The ARM counts the DSP-control task's tone-on /
@@ -1146,9 +1168,6 @@ COLD static void mute_update(void *frame_struct)
     }
 }
 
-/* Replaces the Swi body's call to the stock TX pack (0x11815120).
- * Frame struct +24 = speaker AF (int32 x24). +28 (modulator DAC) never touched. */
-typedef void (*txpack_t)(void *frame_struct, int pingpong);
 /* decoded voice (or silence) in place of the stock AF, scaled to its level */
 COLD static void spk_override(void *frame_struct)
 {
@@ -1175,9 +1194,18 @@ COLD static void spk_override(void *frame_struct)
     }
 }
 
+#endif /* !SPK_INJECT */
+
+/* Replaces the Swi body's call to the stock TX pack (0x11815120).
+ * Frame struct +24 = speaker AF (int32 x24). +28 (modulator DAC) never touched. */
+typedef void (*txpack_t)(void *frame_struct, int pingpong);
 void dmr_txpack(void *frame_struct, int pingpong)
 {
     uint32_t tp = read_tsc(), dtp;
+#if SPK_INJECT
+    spk_valid = 0;                                       /* the voice went into the mixer's band input (inj_update):
+                                                            the stock mixed it, with its beeps and the other band */
+#else
     int erased = spk_valid;
     if (spk_valid) spk_override(frame_struct);
     else {
@@ -1187,6 +1215,7 @@ void dmr_txpack(void *frame_struct, int pingpong)
     }
     if (!(++beep_polls & 3u)) beep_poll();
     if (tone_seq) tone_mix(frame_struct, erased);        /* stock beeps our override / mute erased */
+#endif
     dtp = read_tsc() - tp; pr_sum[3] += dtp; if (dtp > pr_max[3]) pr_max[3] = dtp;
 #ifndef HOST
     ((txpack_t)0x11815120)(frame_struct, pingpong);
@@ -1282,7 +1311,7 @@ int16_t *dmr_process(void *ring, int16_t *src)
 {
     uint32_t t0, dt;
     int16_t *out = src;
-    int i, b, first, busy = 0, pres[2], active, gband;
+    int i, b, first, busy = 0, pres[2], active, gband = 0;
     int m17b, hold;
     (void)ring;
 
@@ -1360,7 +1389,7 @@ int16_t *dmr_process(void *ring, int16_t *src)
 
     {
         uint32_t tp = read_tsc(), dtp;
-        voc_lvl = c2_mode ? 1.0f : voc_is_imbe() ? SPK_IMBE : SPK_AMBE;
+        voc_lvl = c2_mode ? SPK_C2 : voc_is_imbe() ? SPK_IMBE : SPK_AMBE;
         if (c2_mode) active = c2_speaker(busy);
         else active = voc_block(vocbuf, busy);
         dtp = read_tsc() - tp; pr_sum[2] += dtp; if (dtp > pr_max[2]) pr_max[2] = dtp;
@@ -1375,6 +1404,9 @@ int16_t *dmr_process(void *ring, int16_t *src)
     } else {
         spk_valid = 0;
     }
+#if SPK_INJECT
+    inj_update(gband);                            /* the mixer's band input for the next block */
+#endif
 
 #ifndef HOST
     ann_poll(pres[ann_band]);
@@ -1928,6 +1960,45 @@ COLD int term_dec(void *st, void *out)
     GAINF((float *)out, a, trm_kind ? 0.70794f * TRM_LEVEL : 0.70794f, 8);
     return 1;
 }
+#if SPK_INJECT
+/* The mixer's band AF input for the next block (entry.S af_gate_a / af_gate_b read af_inj in the mixer, which runs
+   before dmr_process). On a band set to one of our modes the stock AF (the FM demodulator's view of the 4FSK) never
+   plays. Our voice goes in the way term_dec feeds the stock D-STAR output: 8 kHz -> 16 kHz float, the stock
+   interpolation filter with the band's idle D-STAR decoder state (receiver object + 4760 + 5648; dstar_dec_a does not
+   call the stock decoder on such a band), the stock D-STAR scale. TRM_LEVEL lifts AMBE+2 to D-STAR loudness;
+   voc_lvl / SPK_AMBE keeps IMBE and Codec2 where they were relative to it.
+   state 2: copy buf while the stock has the band's AF open (else the band is silent: the audio task keeps it shut
+   while the amplifier powers up and down, and voice fed then crackled); anything else: the stock flag. The buffer
+   never holds exact zero: the speaker path crackled each time the output dropped to exact digital zero (quiet
+   passages, start and end of overs), which the stock D-STAR decoder never does; a -90 dBFS noise floor prevents it.
+   After jcmerg's PR #10 (inj_update), without its voice AGC. */
+typedef struct { volatile uint32_t state[2]; float buf[2][8]; uint32_t save[6]; } af_inj_t;
+extern af_inj_t af_inj;
+#define INJ_FLOOR (3.0e-5f / 2147483648.0f)
+COLD static void inj_update(int gband)
+{
+    static uint32_t dz = 0x2545F491u;             /* initialized data: .bss is not cleared on the DSP */
+    int b, i;
+    for (b = 0; b < 2; b++) {
+        uint32_t st = 0;
+        if (RXM_DIGITAL(rxm[b]) && !(b == 0 && (trm_on || term_call || hot_tap))) {   /* band A host modes: term_dec */
+            for (i = 0; i < 8; i++) { dz = dz * 1664525u + 1013904223u; af_inj.buf[b][i] = (float)(int32_t)dz * INJ_FLOOR; }
+            st = 2;
+            if (spk_valid && gband == b) {
+                int16_t pcm[4];
+                float a[24], c[24], k = 0.70794f * TRM_LEVEL * voc_lvl * (1.0f / SPK_AMBE);
+                pcm[0] = vocbuf[5]; pcm[1] = vocbuf[11]; pcm[2] = vocbuf[17]; pcm[3] = vocbuf[23];
+                trm_meter_add(pcm, 1);                  /* debug level meter: terminal mode is off here */
+                S16TOF(a, pcm, 4);
+                UPS2(c, a, 2, 4);
+                IFILT((void *)(b ? 0x118264E0u : 0x11823A18u), a, c);
+                for (i = 0; i < 8; i++) af_inj.buf[b][i] += a[i] * k;
+            }
+        }
+        af_inj.state[b] = st;
+    }
+}
+#endif
 /* class 0 cmd 0x61 {seq, rd, end, underruns (sat.), checksum u32 LE}: refill request and status for the ARM */
 COLD static int hs_req(uint32_t ms, int end)
 {

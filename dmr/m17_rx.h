@@ -53,6 +53,9 @@ typedef struct {
     /* stats */
     uint32_t n_sync, n_fly, n_lsf_ok, n_lsf_bad, n_str, n_lich_ok, n_lich_bad, n_vframes, n_late, n_end, n_drop;
     uint32_t dec_cyc_max, stage_cyc_max[4];
+    uint32_t n_cerr, cerr_max, n_ch[5];   /* stream frames in a call (272 coded bits each): bit errors the Viterbi
+                                   corrected (re-encoded vs received hard bits), most in one frame (this call); frames
+                                   with 0, 1-3, 4-7, 8-15, 16+ errors */
     uint32_t (*tsc)(void);
     m17_voice_cb voice_cb;
     m17_call_cb  call_cb;

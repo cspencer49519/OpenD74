@@ -392,6 +392,7 @@ void ui_tg_name(uint32_t id, const char *name)
 
 /* after every stock redraw pass (UI task): publish the PTT band's target, override the UR line */
 void trim_poll(void);                                                   /* trim.c */
+static void amp_check(void);
 static void ur_update(uint16_t bits)
 {
     urmode_t m;
@@ -410,6 +411,7 @@ static void ur_update(uint16_t bits)
     publish_rxcfg();
     trim_poll();
     if (bits & 0x7F) post_ur(sel, &m);
+    amp_check();                                   /* a channel / mode change can close our speaker source */
 }
 
 /* ---- received-call line ---- */
@@ -419,8 +421,49 @@ static int call_buf, call_band = -1, call_live;
 static const char *call_tag;   /* 2-letter prefix instead of RX/LH (e.g. "PG"), 0 = calls */
 static char call_body[40];     /* text after "RX "/"LH " */
 
+/* Speaker for our modes (after jcmerg's PR #10). The DSP puts our voice into the stock mixer's band input, and the
+   mixer plays it only while the ARM has that band's audio source open (DSP flag 0x1182088D + band). The amplifier
+   (audio task 0xd) runs while a source wants it; the radio task opens a band's source with 0x00d10801 {_, band} and
+   closes it with 0x00d10a01 {band}. On a DV/DR band the stock opens it only for D-STAR (or FM with menu 617 FM Auto
+   Det. on DV), so our calls stayed silent with 617 off. While our call is live we send the same messages for the
+   call's band, unless the stock already has that source open (mask 0xC235DE7C bit 3 + band), and close only what we
+   opened. Sent from the UI's pool with src = UI, as stock_beep does, so any reply lands in the UI. */
+#define AMP_ALLOC  ((int (*)(uint32_t, uint32_t, void **))0xc001c613u)
+#define AMP_SEND   ((void (*)(uint32_t, void *))0xc001c4e5u)
+#define AMP_DONE   ((void (*)(void))0xc001ada1u)
+#define AUDIO_SRC_MASK (*(volatile const uint32_t *)0xC235DE7Cu)
+static int amp_band = -1;                      /* the band whose source we opened, -1 = none */
+uint32_t af_msgs;                              /* debug (peek): open / close messages sent */
+static void af_msg(uint32_t id, uint8_t b12, uint8_t b13)
+{
+    uint8_t *b = 0;
+    AMP_ALLOC(0x10, 16, (void **)&b); AMP_DONE();
+    if (!b || b == (uint8_t *)-1) return;
+    *(uint16_t *)b = 0x10; *(uint16_t *)(b + 2) = 0xD; *(uint32_t *)(b + 4) = id;
+    *(uint16_t *)(b + 8) = 0; *(uint16_t *)(b + 10) = 4;
+    b[12] = b12; b[13] = b13; b[14] = b[15] = 0;
+    AMP_SEND(0xD, b); AMP_DONE();
+    af_msgs++;
+}
+static void amp_sync(int want)
+{
+    /* a mode change (DV -> DR) makes the radio task close the band's source, ours included: open it again */
+    if (want >= 0 && want == amp_band && !(AUDIO_SRC_MASK & (1u << (3 + want)))) amp_band = -1;
+    if (want == amp_band) return;
+    if (amp_band >= 0) { af_msg(0x00D10A01u, (uint8_t)amp_band, 0); amp_band = -1; }
+    if (want >= 0 && !(AUDIO_SRC_MASK & (1u << (3 + want)))) { af_msg(0x00D10801u, 1, (uint8_t)want); amp_band = want; }
+}
+static void amp_check(void) { amp_sync(call_live && !call_tag && call_band >= 0 ? call_band : -1); }
+
+/* the current / last call for the main screen (skin.c): kind 0 DMR, 1 YSF, 2 NXDN, 3 M17, 4 P25 */
+struct sk_call_s { uint8_t live, band, kind, hh, mm; char call[12], sub[32], dst[24]; uint32_t secs; } sk_call;
+static void skc_text(char *d, unsigned n, const char *q) { unsigned i; for (i = 0; i + 1 < n && q && q[i]; i++) d[i] = q[i]; d[i] = 0; }
+uint32_t ui_rx_mode(uint32_t band) { return rx_mode(band & 1u); }
+
 static void call_post(void)
 {
+    amp_check();
+    if (call_band >= 0) { sk_call.band = (uint8_t)call_band; sk_call.live = (uint8_t)call_live; }
     int single = SINGLE_FLAG != 0, sel = DISP_SEL & 1, type, i, n = 0;
     int w = single ? 18 : 24;          /* region cols - 1 (the last column is not drawn); longer text is dropped */
     char *t;
@@ -473,6 +516,7 @@ static void lh_end(void)
     TIME_GET(t1, 1);
     secs = ((int32_t)t1[3] * 3600 + t1[4] * 60 + t1[5]) - ((int32_t)lh.t0[3] * 3600 + lh.t0[4] * 60 + lh.t0[5]);
     if (secs < 0) secs += 86400;
+    sk_call.secs = (uint32_t)secs;
     *p++ = '2'; *p++ = '0'; p = put_2(p, lh.t0[0]); *p++ = '-'; p = put_2(p, lh.t0[1]); *p++ = '-'; p = put_2(p, lh.t0[2]);
     *p++ = ' '; p = put_2(p, lh.t0[3]); *p++ = ':'; p = put_2(p, lh.t0[4]); *p++ = ':'; p = put_2(p, lh.t0[5]); *p++ = ',';
     p = put_s(p, lh.ysf == 1 ? "YSF," : lh.ysf == 2 ? "NXDN," : lh.ysf == 3 ? "M17," : lh.ysf == 4 ? "P25," : "DMR,");
@@ -494,6 +538,15 @@ static void lh_end(void)
     sd_log_line(line, (unsigned)(p - line));
 }
 
+static void skc_set(int kind, const char *call, const char *sub, const char *dst)
+{
+    sk_call.kind = (uint8_t)kind;
+    skc_text(sk_call.call, sizeof sk_call.call, call);
+    skc_text(sk_call.sub, sizeof sk_call.sub, sub);
+    skc_text(sk_call.dst, sizeof sk_call.dst, dst);
+    sk_call.hh = lh.t0[3]; sk_call.mm = lh.t0[4];
+}
+
 /* current DMR call (for the SD lookup answer, which arrives later from the Fs task) */
 static uint32_t dmr_src, dmr_dst;
 static int dmr_pc, dmr_p25;                     /* dmr_p25: the current call is P25 (same IDs, "P25 " prefix) */
@@ -511,6 +564,12 @@ static void dmr_body(const char *call, const char *name)
         { char t[10], *u = put_dec(t, dmr_dst), *v = t; while (v < u && p < e) *p++ = *v++; }
     }
     *p = 0;
+    {
+        char id[12], dst[16], *q2;
+        *put_dec(id, dmr_src) = 0;
+        q2 = put_s(dst, dmr_pc ? "PC " : "TG "); *put_dec(q2, dmr_dst) = 0;
+        skc_set(dmr_p25 ? 4 : 0, call && call[0] ? call : id, name, dst);
+    }
 }
 
 /* from the DSP-message hook (callerid.c): DMR LC payload src[3] dst[3] flco band ... */
@@ -576,6 +635,7 @@ void ui_ysf(const volatile uint8_t *d)
         cs[n] = 0;
         if (lh.live && (lh.ysf != 1 || lh.dst != d[11])) lh_end();
         if (!lh.live) lh_start(1, d[10] & 1, 0, d[11], 0, cs);
+        { char dg[8]; *put_dec(put_s(dg, "DG "), d[11]) = 0; skc_set(1, cs, "", dg); }
     }
     call_band = d[10] & 1; call_live = 1;
     call_post();
@@ -595,6 +655,7 @@ void ui_nxdn(const volatile uint8_t *d)
     *p = 0;
     if (lh.live && (lh.ysf != 2 || lh.src != src || lh.dst != dst)) lh_end();
     if (!lh.live) lh_start(2, d[5] & 1, src, dst, !grp, 0);
+    { char id[8], ds[12]; *put_dec(id, src) = 0; *put_dec(put_s(ds, grp ? "TG " : "ID "), dst) = 0; skc_set(2, id, "", ds); }
     call_band = d[5] & 1; call_live = 1;
     call_post();
     DISP_REFRESH();
@@ -644,6 +705,7 @@ void ui_m17(const volatile uint8_t *d)
         for (i = 0; i < 10 && dst[i]; i++) lh.dcall[i] = dst[i];
         lh.dcall[i] = 0;
     }
+    skc_set(3, src[0] ? src : "?", "", dst[0] && !(dst[0] == '@' && dst[1] == 'A') ? dst : "");
     call_band = d[12] & 1; call_live = 1;
     call_post();
     DISP_REFRESH();

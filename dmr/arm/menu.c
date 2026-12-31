@@ -30,7 +30,21 @@ __asm__(
     "    .balign 4\n"
     "    .global menu_items\n"
     "menu_items:\n"
-    "    .incbin \"" MENU_SRC "\", 0x12f138, 3216\n"     /* 201 x 16 B */
+    "    .incbin \"" MENU_SRC "\", 0x12f138, 1760\n"     /* items 0..109 (stock) */
+    /* items 110..113 (586 Beacon Type, 587 NAVITRA Group Mode, 588 NAVITRA Group Code, 589 NAVITRA Message): stock
+       hides them unless the model is 0 / 1 ([4] = 0x7F); shown on every model */
+    "    .incbin \"" MENU_SRC "\", 0x12f818, 4\n    .byte 0\n    .incbin \"" MENU_SRC "\", 0x12f81d, 11\n"   /* 110: 586 */
+    "    .incbin \"" MENU_SRC "\", 0x12f828, 4\n    .byte 0\n    .incbin \"" MENU_SRC "\", 0x12f82d, 11\n"   /* 111: 587 */
+    "    .incbin \"" MENU_SRC "\", 0x12f838, 4\n    .byte 0\n    .incbin \"" MENU_SRC "\", 0x12f83d, 11\n"   /* 112: 588 */
+    "    .incbin \"" MENU_SRC "\", 0x12f848, 4\n    .byte 0\n    .incbin \"" MENU_SRC "\", 0x12f84d, 11\n"   /* 113: 589 */
+    "    .incbin \"" MENU_SRC "\", 0x12f858, 1376\n"     /* items 114..199 (stock) */
+    /* item 200 (992): "DMR Color Code" (label 0x7F07), kind 0 = list editor 132 (trim.c): 0..15. Stock item 200
+       (Reset) moves to 207, so the System subgroup reads 990 .. 999 in order with Reset last */
+    "    .hword 0x7F07\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
     /* item 201: label 0x7F01 (t0_label), kind 3 (text entry), visible, no enable check,
        row formatter 0xc013016f (stock kind-3: shows get()) */
     "    .hword 0x7F01\n"
@@ -70,12 +84,8 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013016f\n"
-    /* item 207: "DMR Color Code" (label 0x7F07), kind 0 = list editor 132 (trim.c): 0..15. Shown as 992 (below) */
-    "    .hword 0x7F07\n"
-    "    .byte 0, 0, 0, 0\n"
-    "    .hword 0\n"
-    "    .word 0\n"
-    "    .word 0xc013014f\n"
+    /* item 207 (999): stock Reset (stock item 200); its "999" number and voice check patched to 207 (Makefile) */
+    "    .incbin \"" MENU_SRC "\", 0x12fdb8, 16\n"
     /* items 208..216: APRS > 59x "Digipeater" (digi.c), menus 590..598 */
     /* item 208 (590): Digipeat(MyCall), list editor 133 */
     "    .hword 0x7F09\n"
@@ -131,6 +141,17 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013016f\n"
+    /* items 217..218: Digital > 65x "OpenD74" (skin.c): 650 Clock Format (list editor 139), 651 Main Screen (140) */
+    "    .hword 0x7F13\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
+    "    .hword 0x7F14\n"
+    "    .byte 0, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013014f\n"
     "    .text\n");
 
 /* text-editor item -> descriptor id map (stock pairs at 0xc005e614 + ours), 0xFFFF terminated */
@@ -307,38 +328,14 @@ void ric_set(const char *buf)
     ric_write((ric_word() & 0x0F000000u) | (n && v - 1u < RIC_MAX ? v : 0));
 }
 
-/* ---- menu number of item 207 ----
- * The stock number is the position in the submenu, with Reset (item 200, third) hard-wired to 999. Item 207 is the
- * tenth and would read 999 too: it gets 992, the number Reset's position leaves unused. Typing 992 / 999 goes to
- * item 207 / Reset (before, 999 opened the last item). */
-#define CC_ITEM    207u
-#define MENU_GROUP ((int (*)(void))0xc01301edu)
-#define MENU_STATE ((volatile uint8_t *)0xc235de43u)   /* [0] submenu, [2] item cursor, [4] 0x5f = submenu list */
-#define cur_item() (*((volatile uint16_t *(*)(void))0xc001cc9du)())
-void menu_num(void *w, uint32_t n, char *text)          /* replaces bl c00304ec @ 0xC012EE5E (number drawn) */
-{
-    if (cur_item() == CC_ITEM) text[2] = '2';
-    ((void (*)(void *, uint32_t, char *))0xc00304edu)(w, n, text);
-}
-void menu_digit(uint32_t d)                              /* replaces bl c012ea98 for keys 2 and 9 */
-{
-    if (MENU_GROUP() == 8 && MENU_STATE[0] == 9 && MENU_STATE[4] != 0x5f) d = d == 2 ? 9 : d == 9 ? 2 : d;
-    ((void (*)(uint32_t))0xc012ea99u)(d);
-}
-void menu_voice(uint32_t a, uint32_t group, uint32_t sub, uint32_t n)   /* replaces bl c010febe @ 0xC013B0E2 */
-{
-    if (cur_item() == CC_ITEM) n = 2;
-    ((void (*)(uint32_t, uint32_t, uint32_t, uint32_t))0xc010febfu)(a, group, sub, n);
-}
-
 /* ---- label getter hook (0xC0000238: ldr r3,[pc,#0]; bx r3; .word t0_label|1) ---- */
-static const char t0_ext[18][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "Hotspot / Terminal", "P25 NAC",
+static const char t0_ext[21][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "Hotspot / Terminal", "P25 NAC",
                                       "DMR Color Code", "Digipeater", "Digipeat(MyCall)", "UIcheck", "UIdigipeat",
                                       "UIdigi Aliases", "UIflood", "UIflood Alias", "UIfloodSubstitution", "UItrace",
-                                      "UItrace Alias" };
+                                      "UItrace Alias", "OpenD74", "Clock Format", "Main Screen" };
 void t0_label(char *dst, int idx)
 {
-    const char *s = (idx >= 0x7F00 && idx < 0x7F12) ? t0_ext[idx - 0x7F00]
+    const char *s = (idx >= 0x7F00 && idx < 0x7F15) ? t0_ext[idx - 0x7F00]
                   : (const char *)0xc000026cu + idx * 0x28 + (LANG() == 1 ? 0x14 : 0);
     MEMCPY(dst, s, 0x14);
 }
@@ -403,13 +400,26 @@ __asm__(
     "    .hword 208, 0x7F08\n"
     "    .byte 9, 0, 0, 0\n"
     "    .text\n");
+
+/* ---- Digital group: a 6th submenu, 65x "OpenD74" = items 217..218 (main screen settings, skin.c) ---- */
+__asm__(
+    "    .section .rodata.dig_subs, \"a\"\n"
+    "    .balign 4\n"
+    "    .global dig_subs\n"
+    "dig_subs:\n"
+    "    .incbin \"" MENU_SRC "\", 0x150384, 40\n"
+    "    .hword 217, 0x7F12\n"
+    "    .byte 2, 0, 0, 0\n"
+    "    .text\n");
 #define MENU_GROUPS ((const volatile uint16_t *)0xc012f07cu)   /* 9 x 12 B, first item at +0 */
 #define MENU_CUR_GROUP (*(volatile uint8_t *)0xc235e332u)
+#define cur_item() (*((volatile uint16_t *(*)(void))0xc001cc9du)())
 int menu_group(void)
 {
     uint32_t item = cur_item();
     int g = 8;
     if (item >= 208 && item <= 216) g = 4;
+    else if (item >= 217 && item <= 218) g = 5;
     else while (g > 0 && MENU_GROUPS[g * 6] > item) g--;
     MENU_CUR_GROUP = (uint8_t)g;
     ((void (*)(uint32_t))0xc0037d79u)(5);

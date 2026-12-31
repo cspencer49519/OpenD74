@@ -18,9 +18,16 @@
 #include <stdint.h>
 
 #define C2S_FRAME_BYTES 8
-#define C2S_QLEN        8            /* queued 20 ms frames (160 ms) */
-#define C2S_PCM         512          /* 8 kHz output ring (power of 2, 64 ms) */
-#define C2S_PREBUF      320          /* samples buffered before playback starts (40 ms) */
+#define C2S_QLEN        16           /* queued 20 ms frames (8 bytes each): the jitter buffer is here, not in PCM */
+#define C2S_PCM         512          /* 8 kHz output ring (power of 2, 64 ms): decoded audio just ahead of playback */
+#define C2S_PREBUF      1200         /* audio buffered (ring + queued frames x 160) before playback starts: 150 ms.
+                                        Measured 2026-12-30: frames from the hotspot arrive on time (40 ms apart) and
+                                        the decoder keeps up with time to spare; the "pricks" heard then were damaged
+                                        frames from the hotspot, not underruns. A full ring makes the decoder wait
+                                        (c2s_step), the frames wait in the queue. */
+#define C2S_IDLE_START  400          /* or no frame for this many blocks (200 ms): play what is there (call tail) */
+#define C2S_FADE        32           /* 8 kHz samples (4 ms): fade in at a start, out as the ring runs dry, so an
+                                        underrun does not cut the speech with a click at each edge */
 
 typedef struct c2s c2s_t;
 

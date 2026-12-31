@@ -103,6 +103,8 @@ static int digital_keyup(void)
 #define LAMP_REQUEST ((void (*)(uint32_t, uint32_t))0xc003975du)
 #define TX_OFF       ((void (*)(void))0xc00c5899u)
 
+extern int8_t skin_tx_band;                     /* skin.c: main screen TX state */
+void skin_poke(void);
 uint32_t tx_trim_used;                          /* last applied trim (debug: ZR) */
 static uint8_t tx_lamp;
 extern uint8_t rf_inhibit, rf_blocked;
@@ -116,11 +118,14 @@ void tx_freq(uint32_t hz, uint32_t band)        /* replaces bl c00632c4 @ 0xC00C
     tx_trim_used = (uint32_t)t;
     TX_SET((uint32_t)((int32_t)hz + t), band);
     if (dig) { LAMP_REQUEST(0, 1); tx_lamp = 1; }
+    skin_tx_band = (int8_t)(band & 1u);
+    skin_poke();
 }
 void tx_off(void)                               /* replaces bl c00c5898 @ 0xC00C582C (back to RX) */
 {
     TX_OFF();
     rf_inhibit = 0;
+    if (skin_tx_band >= 0) { skin_tx_band = -1; skin_poke(); }
     mmdvm_tx_off();
     if (tx_lamp) { tx_lamp = 0; LAMP_REQUEST(0, 0); }
 }
@@ -165,7 +170,7 @@ void hs_set(uint32_t v)
 #define T1_HS 0x7100
 __attribute__((aligned(4))) const int16_t hs_opts[4] = { T1_HS, T1_HS + 1, T1_HS + 2, T1_HS + 3 };
 
-/* menu item 207 "DMR Color Code" (992): list editor 132, value in menu.c */
+/* menu item 200 "DMR Color Code" (992): list editor 132, value in menu.c */
 #define T1_CC 0x7200
 __attribute__((aligned(4))) const int16_t cc_opts[16] = {
     T1_CC, T1_CC + 1, T1_CC + 2, T1_CC + 3, T1_CC + 4, T1_CC + 5, T1_CC + 6, T1_CC + 7,
@@ -185,6 +190,12 @@ __attribute__((aligned(4))) const int16_t subst_opts[3] = { T1_SUBST, T1_SUBST +
 #define C50(n) C10(n), C10((n) + 10), C10((n) + 20), C10((n) + 30), C10((n) + 40)
 __attribute__((aligned(4))) const int16_t check_opts[CHECK_MAX + 1] = { C50(0), C50(50), C50(100), C50(150), C50(200),
                                                                         T1_CHECK + 250 };
+
+/* main screen (skin.c, Digital > 65x OpenD74): 650 Clock Format, 651 Main Screen */
+uint32_t ui_clock_get(void); void ui_clock_set(uint32_t v); uint32_t ui_screen_get(void); void ui_screen_set(uint32_t v);
+#define T1_UI 0x7500
+__attribute__((aligned(4))) const int16_t clock_opts[2] = { T1_UI, T1_UI + 1 };
+__attribute__((aligned(4))) const int16_t screen_opts[2] = { T1_UI + 2, T1_UI + 3 };
 
 #define T1_OURS 0x7000
 __attribute__((aligned(4))) const int16_t trim_opts[TRIM_NOPT] = {
@@ -222,6 +233,10 @@ __asm__(
     "    .word dgsubst_get, dgsubst_set, 0, subst_opts\n"    /* 137 UIfloodSubstitution */
     "    .byte 0, 1, 0, 0x5f\n"
     "    .word dgtrace_get, dgtrace_set, 0, onoff_opts\n"    /* 138 UItrace */
+    "    .byte 0, 1, 0, 0x5f\n"
+    "    .word ui_clock_get, ui_clock_set, 0, clock_opts\n"  /* 139 Clock Format */
+    "    .byte 0, 1, 0, 0x5f\n"
+    "    .word ui_screen_get, ui_screen_set, 0, screen_opts\n"   /* 140 Main Screen */
     "    .text\n");
 
 /* item -> list editor (replaces c003dea0): stock {u16 item, u16 editor} pairs at 0xC003DECC, 0xFFFF end, else 0 */
@@ -230,11 +245,14 @@ uint32_t le_lookup(uint32_t item)
     const volatile uint16_t *p = (const volatile uint16_t *)0xc003deccu;
     if (item == 204) return 130;
     if (item == 205) return 131;
-    if (item == 207) return 132;
+    if (item == 200) return 132;                 /* DMR Color Code (992), in stock Reset's item slot */
+    if (item == 207) item = 200;                 /* Reset (999): stock's editor */
     if (item >= 208 && item <= 216) {
         static const uint8_t dg_ed[9] = { 133, 134, 135, 0, 136, 0, 137, 138, 0 };
         return dg_ed[item - 208];
     }
+    if (item == 217) return 139;
+    if (item == 218) return 140;
     for (; p[0] != 0xFFFFu; p += 2)
         if (p[0] == item) return p[1] & 0xFFu;
     return 0;
@@ -261,6 +279,11 @@ void t1_text(char *dst, int idx)
         static const char *const hs_txt[4] = { "DMR Duplex", "DMR Simplex", "MMDVM Terminal", "MMDVM Hotspot" };
         const char *s = hs_txt[idx - T1_HS];
         for (i = 0; i < 20; i++) { dst[i] = *s; if (*s) s++; }
+        return;
+    }
+    if (idx >= T1_UI && idx <= T1_UI + 3) {
+        static const char ui_txt[4][20] = { "24 Hour", "12 Hour", "OpenD74", "Stock" };
+        MEMCPY(dst, ui_txt[idx - T1_UI], 20);
         return;
     }
     if (idx >= T1_SUBST && idx <= T1_SUBST + 2) {

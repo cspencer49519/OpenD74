@@ -131,6 +131,7 @@ M17_COLD static void set_call(m17_rx_t *m, int kind)
     m17_call_decode(m->lsf.dst, m->dst);
     m->in_call = 1;
     if (kind == 1) m->n_late++;
+    m->cerr_max = 0;
     if (m->call_cb) m->call_cb(m->ctx, kind, m->src, m->dst, type);
 }
 
@@ -199,6 +200,21 @@ M17_COLD static void service_vit_start(m17_rx_t *m)
     }
 }
 
+/* downlink quality of a stream frame: re-encode the Viterbi's bits (db) and count the received hard bits that differ */
+__attribute__((noinline, optimize("Os"))) M17_COLD static void count_errs(m17_rx_t *m)
+{
+    uint8_t re[296];
+    int i, e = 0;
+    for (i = 144; i < 148; i++) db[i] = 0;             /* tail */
+    k5_encode(db, 148, re);
+    _Pragma("GCC unroll 1")
+    for (i = 0; i < 296; i++)
+        if (m17_p2(i) && re[i] != (uint8_t)(m->cs[i] > K5_ERASE)) e++;
+    m->n_cerr += (uint32_t)e;
+    if ((uint32_t)e > m->cerr_max) m->cerr_max = (uint32_t)e;
+    m->n_ch[e == 0 ? 0 : e < 4 ? 1 : e < 8 ? 2 : e < 16 ? 3 : 4]++;
+}
+
 /* stage 3: traceback; LSF: CRC; stream: frame number + 2 Codec2 frames */
 M17_COLD static void service_viterbi(m17_rx_t *m)
 {
@@ -215,6 +231,7 @@ M17_COLD static void service_viterbi(m17_rx_t *m)
         uint8_t pl[18];
         k5_end(&m->vit, db, 144);
         bits_to_bytes(db, 144, pl);
+        if (m->in_call) count_errs(m);
         m->fn = (uint16_t)(pl[0] << 8 | pl[1]);
         m->last_ok_t = m->fe->t;
         m->expect = m->ready_ts + FRAME_SAMPLES; m->fly_ok = 1;

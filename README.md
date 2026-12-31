@@ -30,7 +30,7 @@ segments, and the radio keeps every stock feature.
 - [Known issues](#known-issues)
 - [Important](#important)
 - [How it works](#how-it-works-short)
-- [Using it](#using-it) · [Codeplug editor](#codeplug-editor) · [APRS digipeater](#aprs-digipeater)
+- [Using it](#using-it) · [Main screen](#main-screen) · [Codeplug editor](#codeplug-editor) · [APRS digipeater](#aprs-digipeater)
 - **[Install](#install)** · [Build from source](#build) · [Flash by hand](#flash) · [Troubleshooting](#troubleshooting)
 - [Changelog](CHANGELOG.md) · [Repository layout](#repository-layout) · [Credits](#credits-and-references) · [Licence](#licence)
 
@@ -67,11 +67,16 @@ Also included:
   rules, aliases and duplicate check, in APRS menu 590–598. See [APRS digipeater](#aprs-digipeater).
 - **Per-channel receive modes.** Each channel listens only for what it is meant for: a memory name prefix or the UR
   call picks the mode.
+- **A new main screen and menu**: dark cards, large frequency or caller, coloured labels for channel, mode, power,
+  shift and tone, a segmented S-meter, a red outline while transmitting and the battery in percent; the menu, its
+  lists, editors and confirmations, and the memory channel list in the same style. Switch back to the stock screens in
+  menu 651. See [Main screen](#main-screen).
 - **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
 - **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, Hotspot / Terminal and P25 NAC
-  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V0.07b, also shown as "Current Version" in
-  programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
+  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V0.08b, also shown as "Current Version" in
+  programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working. The NAVITRA items
+  (APRS → Others 586–589), hidden by stock outside Japan, are shown on every model.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
 - **SD-card logs:** last-heard and received pages, as CSV.
 - **A full-screen power-on logo**, replaceable with any 240 × 180 image.
@@ -169,10 +174,10 @@ The codeplug editor, with made-up data:
 
 ## Known issues
 
-- **Turn menu 617 FM Auto Det. on DV on.** On a DV channel, received DMR, YSF, NXDN, M17 and P25 voice takes its
-  volume from the radio's own audio path, and with this setting off that path stays closed: the call decodes but
-  plays silently unless you hold MONITOR. Opening the squelch or turning digital squelch off does not help. A fix
-  that doesn't depend on this setting is planned.
+- **M17 through a duplex hotspot can click.** A duplex hotspot receives while it repeats, and its own transmitter
+  causes bit errors in what it hears. Codec2 turns a damaged frame into a short click, so the M17 echo can click even
+  though the radio's transmission and reception are clean (measured on the test radio: 0.04% symbol errors in its
+  transmission, 0.01% bit errors in what it received from the hotspot). A simplex hotspot doesn't have this problem.
 - **Set the digital TX frequency trim (menu 996).** The TH-D74's reference oscillator can be several hundred Hz
   off; on the test radio it is about 470 Hz low (≈ −1.1 ppm, within spec). D-STAR and FM don't mind, but MMDVM
   hotspots decode 4FSK badly that far off: the hotspot hears the DMR wake-up, then sees about 15% BER or nothing.
@@ -464,6 +469,47 @@ Your own DV/FM key-ups and terminal mode (transmitter off) were re-checked as un
     --msg "OpenD74 hotspot test" --listen 20 --save echo.bin
 ```
 
+### Main screen
+
+<img src="docs/images/main_screen.png" width="720">
+
+<sub>Idle on a D-STAR channel, a DMR call, transmitting FM, and single-band mode with the last call (host preview,
+placeholder callsigns).</sub>
+
+The active band gets the large card: channel name, frequency (the TX frequency while you transmit), labels for the
+channel number, mode (DMR, YSF, NXDN, M17 and P25 included), power, shift, tone and ATT, and the S-meter. During a call
+the caller replaces the frequency: DMR / P25 ID or callsign with the name from the SD-card database, the YSF, NXDN or
+M17 source, or the D-STAR MY callsign with its suffix and the slow-data message. The other band is the strip below; in
+single-band mode that strip shows the last call. The footer shows the talkgroup during a call and the UR / RPT routing
+on D-STAR channels.
+
+Settings, in **Menu → Digital → 65 OpenD74**:
+
+| menu | setting | options |
+|---|---|---|
+| 650 | Clock Format | 24 Hour, 12 Hour |
+| 651 | Main Screen | OpenD74, Stock |
+
+The top bar has the clock, key lock, new-message, GPS (grey while searching), Bluetooth and SD card icons and the
+battery in percent (green while charging, red at 15 % or less; the radio reports it in steps of about 9 %). During a
+scan the card shows a SCAN label, and APRS / NAVITRA / KISS / beacon modes get a label of their own.
+
+<img src="docs/images/menu_screens.png" width="720">
+
+<sub>The menu on the radio: the group tiles, a subgroup list, an item list with values, an option list with the
+current value ticked, the Balance slider, the Programmable VFO range, Battery Level, text entry and a confirmation.</sub>
+
+The menu is drawn the same way: the nine groups as coloured tiles, then lists of subgroups, items with their values
+(six to a screen) and the option lists of the settings, with the current value ticked and the soft keys (Back, OK,
+Write, ...) at the bottom. Value screens get a large card (with a slider for Balance, a gauge for Battery Level and a
+bar for the Programmable VFO range), text entry a card with the cursor, confirmations ("Are you sure?") a message
+card, and stock's "USE" badge and APRS symbol (Icon) are kept. The Digital Function Menu (F, MODE on a DV / DR
+channel) has tiles of its own, and the Memory Channel List (OK on a channel) and its Set Property editor are drawn the
+same way. The menu logic and the keys are stock. The F screen and the stock pop-ups (APRS message pop-up and banner,
+key-lock message) stay stock, as does any screen the renderer does not know. Not checked on the new screen yet: the
+priority-scan indicator. Switch to Stock (651) if something is missing; that turns both off. How it is drawn:
+[research/skin.md](research/skin.md).
+
 ### Codeplug editor
 
 Kenwood's MCP-D74 and other programs see a P25 or DMR channel as just "DV" with an odd UR call. OpenD74 has its own
@@ -701,7 +747,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the OpenD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V0.07b**.
+   **Menu → Configuration → System → 991 Version** should show **V0.08b**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -714,7 +760,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows OpenD74's version (V0.07b). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows OpenD74's version (V0.08b). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
@@ -742,7 +788,7 @@ dmr/                     receivers / transmitters (freestanding C, host + DSP):
                          dmr_*, ysf_*, nxdn_*, m17*, p25_*, pocsag_rx, golay24, k5 (Viterbi)
   dsp/                   DSP hook (hook.c), entry, linker script, image build
   arm/                   ARM patch: caller ID, UI, menus, SD services, logo, MMDVM modem / terminal mode,
-                         APRS digipeater
+                         APRS digipeater, main screen (skin*.c)
   vocoder/               AMBE+2 and IMBE: mbelib (ISC), mbelib-neo subset (GPL-2.0+), D-STAR -> AMBE+2 transcoder,
                          IMBE encoder (re-quantizes the D-STAR voice model)
   codec2/                Codec2 3200 subset (LGPL-2.1) + staged decoder/encoder for the DSP
@@ -755,6 +801,7 @@ re/                      reverse-engineering notes, Ghidra scripts and decompile
 research/                protocol / UI / TX-path research and the roadmap
 scripts/build_toolchain.sh   tic6x-elf binutils + GCC
 docs/images/             README screenshots
+fonts/inter/             Inter typeface (SIL OFL 1.1) for the main screen
 CHANGELOG.md             what changed in each version
 PLAN.md                  engineering log
 ```
@@ -769,6 +816,9 @@ PLAN.md                  engineering log
 * DSD, DMR AMBE interleave tables: https://github.com/szechyjs/dsd
 * Codec2 (David Rowe): https://github.com/drowe67/codec2
 * G4KLX MMDVMHost and the M17 Project's libm17, used as test references (not included)
+* The main screen's layout follows ideas from WaveX for the Baofeng DM-32 (https://github.com/uv32-wavex/wavex-dm32);
+  OpenD74's design and code are its own
+* Inter typeface (Rasmus Andersson and the Inter Project Authors): https://github.com/rsms/inter
 
 ## Contributing
 
@@ -786,6 +836,8 @@ keeps its own licence:
 * `dmr/vocoder/neo/`: mbelib-neo, GPL-2.0-or-later (`dmr/vocoder/neo/LICENSE`, `SOURCE`);
 * `dmr/vocoder/` mbelib files and the DSD tables in `dmr/dmr_rx.c`: ISC (`dmr/vocoder/COPYRIGHT.mbelib`);
 * `dmr/codec2/`: Codec2, LGPL-2.1 (`dmr/codec2/COPYING`, `README`);
-* `tools/thd74fw.py`: GPL-3.0 (based on DD4CR's work).
+* `tools/thd74fw.py`: GPL-3.0 (based on DD4CR's work);
+* `fonts/inter/`: the Inter typeface, SIL Open Font License 1.1 (`fonts/inter/LICENSE.txt`). The main screen's
+  bitmap fonts are made from it at build time (`tools/mkfont.py`).
 
 The power-on logo artwork (`dmr/arm/boot_logo.jpg`) is part of OpenD74.

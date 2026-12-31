@@ -37,25 +37,27 @@ uint32_t dv_band(void)
 
 /* UI-task D-STAR RX event handlers (slot table 0xC0160154..): (msg, ctx, ...), band byte at *msg + 0xC (1 / 2) */
 typedef uint64_t (*rxh_t)(int *, int, int, int);
-static uint64_t rx_call(rxh_t h, int *m, int c, int d, int e)
+void skin_dstar(int band, int ev, const volatile uint8_t *pl);   /* skin.c: main screen D-STAR RX state */
+static uint64_t rx_call(rxh_t h, int *m, int c, int d, int e, int ev)
 {
     uint8_t b = *(volatile uint8_t *)(*m + 0xC), o = rx_override;
     uint64_t r;
     if (b == 1 || b == 2) rx_override = b;
     r = h(m, c, d, e);
     rx_override = o;
+    if (ev >= 0 && (b == 1 || b == 2)) skin_dstar(b - 1, ev, (const volatile uint8_t *)(*m + 0xC));
     return r;
 }
-#define RXW(name, stock) \
-    uint64_t name(int *m, int c, int d, int e) { return rx_call((rxh_t)(stock), m, c, d, e); }
-RXW(rxw_ed00, 0xc004410du)   /* ED0002 RX header */
-RXW(rxw_ed01, 0xc0044115u)   /* ED0102 */
-RXW(rxw_ed0d, 0xc004411du)   /* ED0D02 */
-RXW(rxw_ed03, 0xc0044125u)   /* ED0302 */
-RXW(rxw_ed04, 0xc004412du)   /* ED0402 fast-data RX start/stop */
-RXW(rxw_ed02, 0xc0044135u)   /* ED0202 RX data */
-RXW(rxw_ed05, 0xc004413du)   /* ED0502 */
-RXW(rxw_ed07, 0xc0044145u)   /* ED0702 */
+#define RXW(name, stock, ev) \
+    uint64_t name(int *m, int c, int d, int e) { return rx_call((rxh_t)(stock), m, c, d, e, ev); }
+RXW(rxw_ed00, 0xc004410du, 0)    /* ED0002 RX start */
+RXW(rxw_ed01, 0xc0044115u, 1)    /* ED0102 header / message */
+RXW(rxw_ed0d, 0xc004411du, -1)   /* ED0D02 */
+RXW(rxw_ed03, 0xc0044125u, 3)    /* ED0302 RX end */
+RXW(rxw_ed04, 0xc004412du, -1)   /* ED0402 fast-data RX start/stop */
+RXW(rxw_ed02, 0xc0044135u, -1)   /* ED0202 RX data */
+RXW(rxw_ed05, 0xc004413du, -1)   /* ED0502 */
+RXW(rxw_ed07, 0xc0044145u, -1)   /* ED0702 */
 
 /* [MODE] key (UI handler c008d738): stock skips DV/DR on a band while the other band is DV/DR. Now DV/DR is always
    offered; whether the band lands in DV or DR comes from the single DV/DR toggle c0011e32 (0 = DR). While the other

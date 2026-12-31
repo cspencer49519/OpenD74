@@ -84,11 +84,14 @@ dmr_hook.elf: $(OBJS) link.ld
 	@test "$$($(T)-objdump -d $@ | grep -cE '[ ,(*+-]b14([ ,)]|$$)')" = 0 || (echo "ERROR: B14 used"; exit 1)
 	@test -z "$$($(T)-nm -u $@)" || (echo "ERROR: undefined symbols"; $(T)-nm -u $@; exit 1)
 
+# 1180481c / 11804858: the mixer's band A / B AF-open getter calls -> entry.S af_gate_a / af_gate_b (our voice in the
+# band AF input, research/mixer_inject.md); the third getter call 118049e0 (TX mic path) stays stock
 image: dmr_hook.elf
 	@mkdir -p $(dir $(IMAGE))
 	$(PY) $(ROOT)/tools/dsp_patch.py $(STOCK) dmr_hook.elf $(IMAGE) \
 	    --callp 11804c54=dmr_hook --callp 1180b790=dmr_hook --callp 11814ec0=dmr_txpack --callp 1180bb34=dstar_dec_a \
-	    --callp 118115cc=hr_hdr_w --callp 11800498=hr_end_w --callp 11801880=hr_loss_w $(TXCALLP)
+	    --callp 118115cc=hr_hdr_w --callp 11800498=hr_end_w --callp 11801880=hr_loss_w \
+	    --callp 1180481c=af_gate_a --callp 11804858=af_gate_b $(TXCALLP)
 	$(PY) $(ROOT)/tools/thd74flash.py flashseg --segment DATA_00E0 --image $(IMAGE) | head -1
 
 clean:

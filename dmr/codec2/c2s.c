@@ -60,6 +60,8 @@ struct c2s {
     int      playing, up_ph;
     float    hist[C2_UP_TAPS];
     uint32_t n_in, n_dec, n_under, n_drop;
+    uint32_t idle;                   /* blocks since the last frame came in */
+    int      fin;                    /* samples since playback (re)started, for the fade-in */
     /* encoder (TX): 8 kHz input in pcm[0..159] (filling) and pcm[160..319] (frame being encoded), 16 kHz
        decimator ring in sw[0..63] (mirrored at +32), model[0], lsps[0], ak[0] as work space */
     int      enc, est, ein, eph, edi;
@@ -377,6 +379,7 @@ int c2s_push(c2s_t *d, const uint8_t bits[C2S_FRAME_BYTES])
 {
     int nt = (d->qt + 1) % C2S_QLEN, i;
     d->n_in++;
+    d->idle = 0;
     if (nt == d->qh) { d->n_drop++; return 0; }
     for (i = 0; i < C2S_FRAME_BYTES; i++) d->q[d->qt][i] = bits[i];
     d->qt = nt;
@@ -388,14 +391,24 @@ int c2s_render48(c2s_t *d, int16_t *out, int n)
 {
     int i, k;
     uint32_t avail = d->pw - d->pr;
-    if (!d->playing && avail >= C2S_PREBUF) d->playing = 1;
+    uint32_t total = avail + (uint32_t)((d->qt - d->qh + C2S_QLEN) % C2S_QLEN) * 160u;
+    if (d->idle < 0x7FFFFFFFu) d->idle++;                    /* called once per block */
+    if (!d->playing && avail && (total >= C2S_PREBUF || d->idle > C2S_IDLE_START)) { d->playing = 1; d->fin = 0; }
     if (!d->playing) { for (i = 0; i < n; i++) out[i] = 0; return 0; }
     for (i = 0; i < n; i++) {
         float acc = 0;
         if (d->up_ph == 0) {                         /* next 8 kHz input sample into the history */
             float x = 0;
-            if (d->pw != d->pr) { x = (float)d->pcm[d->pr & (C2S_PCM - 1)]; d->pr++; }
-            else { d->n_under++; d->playing = 0; }
+            if (d->pw != d->pr) {
+                uint32_t left;
+                float g = 1.0f;
+                x = (float)d->pcm[d->pr & (C2S_PCM - 1)]; d->pr++;
+                left = d->pw - d->pr;
+                if (d->fin < C2S_FADE) g = (float)++d->fin * (1.0f / C2S_FADE);
+                if (left < C2S_FADE && (float)left * (1.0f / C2S_FADE) < g) g = (float)left * (1.0f / C2S_FADE);
+                x *= g;
+            }
+            else { if (d->playing) d->n_under++; d->playing = 0; }   /* once per underrun */
             for (k = C2_UP_TAPS - 1; k > 0; k--) d->hist[k] = d->hist[k - 1];
             d->hist[0] = x;
         }
@@ -806,6 +819,7 @@ void c2s_reset(c2s_t *d)
     struct CODEC2 *c2 = d->c2;
     int i, l;
     d->qh = d->qt = 0; d->stage = 0; d->pw = d->pr = 0; d->playing = 0; d->up_ph = 0;
+    d->idle = 0; d->fin = 0;
     for (i = 0; i < C2_UP_TAPS; i++) d->hist[i] = 0;
     /* decoder memories as codec2_create */
     for (i = 0; i < 2 * c2->n_samp; i++) c2->Sn_[i] = 0;

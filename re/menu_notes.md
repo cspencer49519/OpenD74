@@ -59,6 +59,17 @@ over 0xc012f07c (all item indices are contiguous 0..200, no gaps, no unused item
 * `c012e2ee`: subgroup from item = largest s with `sub[s].first <= item` (within the current group); cursor = item - first.
 * Menu number (top right) `c012edea`: `'1'+group, '0'+sub, '0'+cursor`; **item 200 is hard-coded as "999"**
   (`cmp r2,#200` @ c012ee3e). Voice guidance `c013b06e` has the same special case. Seen on HW: 990 Language, 999 Reset.
+  **OpenD74:** Reset's entry moved to item 207 (the last System slot) and the DMR Color Code took item 200, so System
+  reads 990..999 in order; both compares patched to `#207` (c012ee3e, c013b0ce), list editor 207 -> stock's for 200
+  (trim.c le_lookup). Digit entry `c012ea98` needs nothing: in System a 9 selects the last item.
+* Model-only items: c012ecb4 hides an item when [3] = 0x7f and the model is not 2..4, or [4] = 0x7f and the model is
+  not 0 / 1 (Japanese radios). Hidden on A/E radios: 105 WX Alert, 136 Auto Weather Scan ([3]); 586 Beacon Type,
+  587 NAVITRA Group Mode, 588 NAVITRA Group Code, 589 NAVITRA Message ([4]); 946 Secret Access Code ([3]).
+  **OpenD74** clears [4] of 586..589 in its copy of the table (menu.c), so APRS > Others reads 580..589 on every model.
+* Programmable VFO (item 0) is enabled only for band A (`c012fe3e`: `*(*(0xc235dbac))` == 0, the band not DR, and
+  two per-band flags at 0xC235AB72 / 73 clear). In its editor (0x600231) the typed number opens it on the low end; ENT
+  moves to the high end, UP / DOWN change the value (past a band edge they wrap to the other), RIGHT on the high end
+  saves, MODE cancels.
 * Item list (3 rows: label + value) `c012ef30`: row1 = current item, rows 2/3 = `c012ed20(prev)` = next visible
   item **globally**, with wrap: loop bound `cmp r5,#201` @ **c012ed3c**, wrap max `movs r2,#200` @ **c012ed42**.
 * Row label `c012f0e8` (`adr r1,0xc012f138` @ **c012f0f0**), row value `c012f100`: `if (item >= 201) item = 0`
