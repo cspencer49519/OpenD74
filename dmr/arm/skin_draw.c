@@ -450,6 +450,19 @@ static void m_pop(const sk_menu_t *m)         /* a received message / page: the 
     }
 }
 
+static void m_call(const sk_menu_t *m)        /* a call addressed to us (stock's call pop-up): caller, name / message,
+                                                  UR / target, repeaters */
+{
+    const sk_font_t *f = text_w(&font_call, m->row[0].label) <= 212 ? &font_call : &font_mid;
+    int i, y = 104;
+    rrect(4, 30, 235, 156, 12, SK_CARD);
+    rrect(4, 30, 9, 156, 3, SK_GREEN);
+    text(f, 15, f == &font_call ? 38 : 44, m->row[0].label, SK_TXT, 228);
+    if (m->row[0].value[0]) text(&font_m13, 16, 76, m->row[0].value, SK_TEAL, 228);
+    for (i = 1; i <= 2; i++)
+        if (m->row[i].label[0]) { text(&font_s11, 16, y, m->row[i].label, SK_DIM, 228); y += 20; }
+}
+
 static void m_keys(const sk_menu_t *m)
 {
     sk_pill_t p;
@@ -477,6 +490,7 @@ void sk_menu_render(uint16_t *buf, const sk_menu_t *m)
     else if (m->kind == SK_M_TEXT) m_text(m);
     else if (m->kind == SK_M_MSG) m_msg(m);
     else if (m->kind == SK_M_POP) m_pop(m);
+    else if (m->kind == SK_M_CALL) m_call(m);
     else m_list(m);
     m_keys(m);
 }

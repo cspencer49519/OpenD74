@@ -9,8 +9,8 @@
  * firmware's own widget API (as used for "<< Tuned >>"). Every call then
  * continues into the original handler, so stock behaviour is unchanged.
  *
- * cmd 0x5A (DMR) payload: src[3] dst[3] (big-endian), flco, band, fid, dt, phase, 0
- * cmd 0x5B (YSF) payload: source callsign[10] (space padded), band, DG-ID
+ * cmd 0x5A (DMR) payload: src[3] dst[3] (big-endian), flco, band, fid, dt, phase, timeslot (1/2, 0 unknown)
+ * cmd 0x5B (YSF) payload: source callsign[10] (space padded), band, DG-ID, FICH DT
  * cmd 0x5D (NXDN) payload: src[2] dst[2] (big-endian), group, band, RAN, kind
  * cmd 0x59 (P25) payload: src[3] dst[3] (big-endian), LCF, band, NAC[2]
  * cmd 0x5F (M17) payload: src[6] dst[6] (base-40 callsigns, big-endian), band, type[2], kind
@@ -304,6 +304,26 @@ uint64_t dmr_dsp_handler(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
         for (k = 0; k < 5; k++) DBG[5 + k] = *(volatile uint32_t *)(0x01E26014u + 0x28u * (uint32_t)k);
         DBG[10] = *(volatile uint32_t *)0x01F0C020u;   /* Timer2 TCR */
     }
+#ifdef AF_DEBUG
+    {   /* speaker-path changes between status reads (rattle hunt): GPIO OUT_DATA bit flips, audio-source mask changes,
+           our AF open / close messages (ui.c). DBG[13] GPIO change events | mask changes << 16, DBG[14] OR of the
+           flipped bits of bank 0-1, DBG[15] current mask | our AF messages << 16 | OR of flipped bank 2-4 bits != 0 << 31 */
+        extern uint32_t af_msgs;
+        static uint32_t last[5], lmask, init;
+        uint32_t m = *(volatile const uint32_t *)0xC235DE7Cu, v;
+        int k, ch = 0;
+        if (!init) { DBG[13] = 0; DBG[14] = 0; DBG[15] = 0; }
+        for (k = 0; k < 5; k++) {
+            v = *(volatile uint32_t *)(0x01E26014u + 0x28u * (uint32_t)k);
+            if (init && v != last[k]) { ch = 1; if (k == 0) DBG[14] |= v ^ last[k]; else DBG[15] |= 1u << 31; }
+            last[k] = v;
+        }
+        if (ch) DBG[13] = (DBG[13] & 0xFFFF0000u) | ((DBG[13] + 1u) & 0xFFFFu);
+        if (init && m != lmask) DBG[13] += 0x10000u;
+        lmask = m; init = 1;
+        DBG[15] = (DBG[15] & 0x80000000u) | (m & 0xFFFFu) | (af_msgs & 0x7FFFu) << 16;
+    }
+#endif
 #endif
 #ifdef UI_LINES
     /* ui.c: call line on the main screen instead of the pop-up */

@@ -35,6 +35,9 @@
 #define DISP_MODE     (*(volatile uint8_t *)0xC235E2FCu)
 #define TICK          (*(volatile const uint32_t *)0x01F0D010u)   /* free-running timer (Timer64P3 TIM12), ~89 MHz */
 #define HOLD_MAX      22000000u                                   /* ~250 ms */
+#define CALL_POP      (*(volatile const uint8_t *)0xC235D510u)   /* stock's call pop-up (a call addressed to us): 2, 3 open */
+#define CALL_REC      ((const volatile char *)0xC235CAD0u)        /* its record: +4 MY, +0xC suffix, +0x10 / +0x18 RPT1 / 2,
+                                                                     +0x20 UR (8 each, suffix 4), +0x28 message (20) */
 #define DISP_OVERLAY  (*(volatile uint8_t *)0xC235E2FEu)   /* 1 while stock shows something on top (F / lock / lists) */
 #define LAYOUT(b)     (*(volatile uint8_t *)(0xC235E1C0u + (b)))   /* 2/3 FM-type, 4..7 DV / DR, 1 hidden */
 #define DISP_SEL      (*(volatile uint8_t *)0xC235E2F8u)
@@ -112,6 +115,10 @@ uint32_t skin_wlog_n;
 static char *put_s(char *p, const char *q);
 static char *put_u(char *p, uint32_t v, int min);
 static char *put_hm(char *p, unsigned hh, unsigned mm);
+static char *put_s(char *p, const char *q);
+static int starts(const char *t, const char *p);
+struct sk_call_s { uint8_t live, band, kind, hh, mm; char call[12], sub[32], dst[24]; uint32_t secs; };
+extern struct sk_call_s sk_call;
 static void copy_s(char *d, const char *s, int n) { int i; for (i = 0; i < n - 1 && s[i]; i++) d[i] = s[i]; d[i] = 0; }
 /* stock soft-key ids (msg 0x6000e1, u16 left / right; images 0xC0132FF8[id]) as text; 0x44 bar only, 0x45 none */
 static const char *const softkey[0x44] = {
@@ -414,12 +421,59 @@ static int is_editor(const char *title)   /* a value editor has the current item
     return a[0] && str_eq(a, b) && ((const uint8_t *)(MENU_ITEMS + (uint32_t)MENU_ITEM * 16u))[2] == 0;   /* kind 0 */
 }
 
+static uint16_t pop_key[2] = { 0x45, 0x45 };   /* soft keys stock posted on the main screen (its call pop-up's) */
+static uint8_t pop_t[3];                        /* the pop-up's time: [0] set, hour, minute */
+static void fld(char *d, const volatile char *q, int n)   /* a blank-padded record field, trimmed */
+{
+    int i;
+    for (i = 0; i < n && q[i] >= ' ' && q[i] <= '~'; i++) d[i] = q[i];
+    while (i && d[i - 1] == ' ') i--;
+    d[i] = 0;
+}
+/* stock's call pop-up (a D-STAR call to our callsign, or one of our modes' calls ui.c puts in the stock call record) */
+static void call_build(sk_menu_t *o)
+{
+    static const char *const ours[5] = { "DMR", "YSF", "NXDN", "M17", "P25" };
+    char my[9], sfx[5], ur[9], r1[9], r2[9], msg[21], *p;
+    int k, kind = -1;
+    uint8_t t[16];
+    fld(my, CALL_REC + 4, 8); fld(sfx, CALL_REC + 0xC, 4); fld(r1, CALL_REC + 0x10, 8); fld(r2, CALL_REC + 0x18, 8);
+    fld(ur, CALL_REC + 0x20, 8); fld(msg, CALL_REC + 0x28, 20);
+    for (k = 0; k < 5; k++) if (starts(sfx, ours[k]) && (sfx[3] == 0 || k == 2)) kind = k;
+    o->kind = SK_M_CALL; o->sel = 0xFF;
+    p = put_s(o->title, "Call  \xb7  "); put_s(p, kind >= 0 ? ours[kind] : "D-STAR");
+    if (!pop_t[0] && RTC_GET(t) == 0 && t[3] < 24 && t[4] < 60) { pop_t[0] = 1; pop_t[1] = t[3]; pop_t[2] = t[4]; }
+    if (pop_t[0]) put_hm(o->num, pop_t[1], pop_t[2]);
+    p = put_s(o->row[0].label, my);
+    if (kind < 0 && sfx[0]) { *p++ = '/'; put_s(p, sfx); }
+    copy_s(o->row[0].value, msg, sizeof o->row[0].value);
+    if (kind >= 0) {                              /* our modes: name and target as the main screen shows them (the
+                                                     record holds them upper-case, the name cut at 20) */
+        int same = sk_call.call[0] && starts(sk_call.call, my);
+        if (same && sk_call.sub[0]) copy_s(o->row[0].value, sk_call.sub, sizeof o->row[0].value);
+        if (same && sk_call.dst[0]) copy_s(o->row[1].label, sk_call.dst, sizeof o->row[1].label);
+        else if (ur[0]) { p = put_s(o->row[1].label, "UR  "); put_s(p, ur); }
+    } else {
+        if (ur[0]) { p = put_s(o->row[1].label, "UR  "); put_s(p, ur); }
+        if (r1[0] && !(starts(r1, "DIRECT") && starts(r2, "DIRECT"))) {
+            p = put_s(o->row[2].label, "RPT  "); p = put_s(p, r1);
+            if (r2[0]) { p = put_s(p, "  \xb7  "); put_s(p, r2); }
+        }
+    }
+    o->nrow = 3;
+    for (k = 0; k < 2; k++)
+        if (pop_key[k] < 0x44) copy_s(k ? o->key_r : o->key_l, softkey[pop_key[k]], sizeof o->key_l);
+    if (!o->key_l[0] && !o->key_r[0]) copy_s(o->key_l, "Back", sizeof o->key_l);
+}
+
 static void menu_build(sk_menu_t *o)
 {
     uint32_t m = DISP_MODE;
     char title[40], *p;
     int k, n;
     zero(o, sizeof *o);
+    if (m == 0) { call_build(o); return; }    /* screen() 2 on the main screen: stock's call pop-up */
+    pop_t[0] = 0;
     for (k = 0; k < 2; k++)
         if (mc.key[k] < 0x44) copy_s(k ? o->key_r : o->key_l, softkey[mc.key[k]], sizeof o->key_l);
     trim_copy(title, mw.t[0][0], sizeof title);
@@ -685,6 +739,12 @@ static const char *stock_name(uint32_t b)
     while (*t == ' ') t++;
     return t;
 }
+static int starts(const char *t, const char *p)
+{
+    while (*p && *t == *p) { t++; p++; }
+    return !*p;
+}
+
 static int is_scan(const char *t)
 {
     int n = 0;
@@ -702,8 +762,6 @@ static void add_pill(sk_band_t *b, const char *t, uint16_t bg, uint16_t fg)
 }
 
 /* ---- from ui.c ---- */
-struct sk_call_s { uint8_t live, band, kind, hh, mm; char call[12], sub[32], dst[24]; uint32_t secs; };
-extern struct sk_call_s sk_call;
 uint32_t ui_rx_mode(uint32_t band);   /* 1 DMR 2 YSF 3 NXDN 4 M17 5 D-STAR 6 FM 7 P25 */
 static const char *const kind_txt[] = { "DMR", "YSF", "NXDN", "M17", "P25", "PAGE" };
 
@@ -736,6 +794,9 @@ static void band_state(sk_band_t *o, uint32_t b, int top)
         nm = "";                             /* stale: posted for another channel or mode (stock does not redraw the name
                                                 line in VFO, the last channel's name stayed); ui.c's VFO target label and
                                                 a scan's kind are kept */
+    if (!scan && VM_STATE(b) != 1 && starts(nm, "Program No."))
+        nm = "";                             /* stock's label in VFO when the frequency lies in a program-scan range
+                                                ("Program No.0"); not a scan: shown as VFO */
     p = put_s(o->label, b ? "B" : "A");
     /* stock's frequency text (TX frequency while transmitting, direct entry), else the channel record */
     if (freq_like(skin_wtxt[b ? 3 : 0][0])) copy(o->freq, skin_wtxt[b ? 3 : 0][0], sizeof o->freq);
@@ -816,6 +877,7 @@ static void gather(sk_state_t *s)
     uint32_t sel = DISP_SEL & 1u;
     int bi = BATT_ICON;
     zero(s, sizeof *s);
+    if (CALL_POP < 2) pop_t[0] = 0;              /* the call pop-up closed: the next one takes its own time */
     if (RTC_GET(t) == 0 && t[3] < 24 && t[4] < 60) {
         put_hm(s->clock, t[3], t[4]);
     }
@@ -861,7 +923,7 @@ static int screen(void)
 {
     uint32_t m = DISP_MODE;
     if (!skin_on || UI_SET(1) == 1 || TASK_ID() != 6 || (m < 32 && (skin_block >> m & 1u))) return 0;
-    if (m == 0) return DISP_OVERLAY ? 0 : 1;
+    if (m == 0) return DISP_OVERLAY ? 0 : CALL_POP >= 2 ? 2 : 1;   /* the call pop-up: our card (menu_build) */
     if (mc.hold) {                             /* stock is redrawing a menu screen: wait for all of it (a refresh
                                                   in between showed its half-drawn screen for a moment) */
         if (TICK - mc.hold_t < HOLD_MAX) return 3;
@@ -1077,6 +1139,7 @@ void skin_dispatch(uint8_t *msg)
         mc.hold = 1; mc.hold_t = TICK;
     }
     DISP_DISPATCH(msg);
+    if (cur_id == 0x6000e1u && DISP_MODE == 0) { pop_key[0] = *(uint16_t *)(msg + 12); pop_key[1] = *(uint16_t *)(msg + 14); }
     menu_post(msg, DISP_MODE);
     if (*(uint32_t *)(msg + 4) != 0x600021u && (screen() || mc.flush)) queue_refresh();
 }

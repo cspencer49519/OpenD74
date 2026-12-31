@@ -172,6 +172,17 @@ static void menus(const char *dir)
     msave(dir, 21, &m);
     strcpy(m.title, "Message  \xb7  N0CALL-7"); strcpy(m.num, "14:14"); strcpy(m.text, "Hello from the field day site, 20 m is open to Europe, come and join us at the club tent");
     msave(dir, 22, &m);
+    memset(&m, 0, sizeof m);           /* 23: a call addressed to us (stock's call pop-up), DMR */
+    m.kind = SK_M_CALL; strcpy(m.title, "Call  \xb7  DMR"); strcpy(m.num, "4:42 PM"); m.sel = 0xFF;
+    strcpy(m.row[0].label, "N0CALL"); strcpy(m.row[0].value, "Jane (Parrot)"); strcpy(m.row[1].label, "PC 1234567");
+    strcpy(m.key_l, "Back"); strcpy(m.key_r, "OK");
+    msave(dir, 23, &m);
+    memset(&m, 0, sizeof m);           /* 24: the same, D-STAR via a repeater */
+    m.kind = SK_M_CALL; strcpy(m.title, "Call  \xb7  D-STAR"); strcpy(m.num, "16:42"); m.sel = 0xFF;
+    strcpy(m.row[0].label, "N0CALL/ID51"); strcpy(m.row[0].value, "Hello from the park");
+    strcpy(m.row[1].label, "UR  N0CALL"); strcpy(m.row[2].label, "RPT  N0RPT  B  \xb7  N0RPT  G");
+    strcpy(m.key_l, "Back");
+    msave(dir, 24, &m);
 }
 
 int main(int argc, char **argv)

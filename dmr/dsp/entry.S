@@ -188,7 +188,7 @@ af_ret:                                         ; A3 = the result
         b       .S2     B3
         nop     5
 
-        .section .ddrbss,"aw",@nobits           ; DDR: L2 is full (it is read twice per block)
+        .bss
         .align  8
 af_inj:                                         ; u32 state[2], float buf[2][8], save[5]
         .space  96

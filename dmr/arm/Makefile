@@ -18,7 +18,7 @@ LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)
 SKIN_FONT ?= ../../build/skin_font.c
 SKIN_OBJ = skin.o skin_draw.o skin_font.o
 
-callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c mmdvm.c digi.c logo.c skin.c skin_draw.c skin.h skin_font.h ../../tools/mkfont.py link.ld $(BASE_FW)
+callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c mmdvm.c digi.c modeicon.c logo.c skin.c skin_draw.c skin.h skin_font.h ../../tools/mkfont.py link.ld $(BASE_FW)
 	$(PYV) -I ../../tools/mkfont.py ../../fonts/inter $(SKIN_FONT)
 	$(CC) $(CFLAGS) -I. -c $(SKIN_FONT) -o skin_font.o
 	$(CC) $(CFLAGS) -c skin.c -o skin.o
@@ -35,7 +35,8 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c m
 	$(CC) $(CFLAGS) -c dualdv.c -o dualdv.o
 	$(CC) $(CFLAGS) -c mmdvm.c -o mmdvm.o
 	$(CC) $(CFLAGS) -c digi.c -o digi.o
-	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o $(SKIN_OBJ) $(LOGO_OBJ) -lgcc
+	$(CC) $(CFLAGS) -c modeicon.c -o modeicon.o
+	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o $(SKIN_OBJ) $(LOGO_OBJ) -lgcc
 
 # handler-table entry 92 (DSP-message handler) 0xc00c2cc9 -> dmr_dsp_handler
 # main-screen layout (ui.c, see re/ui_layout_notes.md):
@@ -43,12 +44,14 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c m
 #  0xC013D384 / 3AC / 564 / 58C: ACTIVE A L4, A L5, B L4, B L5 idx 4 (empty) -> dual-mode call line
 #  0xC002EDBC/C8/D4/E0: UI inactive-kind redraw entries 0xA..0xD (single-band panes) -> single_strip
 #  0xC002ED50 + 12*(k-1), k = 1..9: inactive-kind redraw entries (dual mode) -> dual_inactive
+#  0xC0162F98: DV/DR module vtable +0x20, battery-saver band status -> dv_saver (research/battery_saver.md)
 UI_PATCHES = --word c013db98=strip_a:00000000 --word c013dbb8=strip_b:00000000 \
 	--word c013d384=dv_call_a4:00000000 --word c013d3ac=dv_call_a5:00000000 \
 	--word c013d564=dv_call_b4:00000000 --word c013d58c=dv_call_b5:00000000 \
 	--ptr c002edbc=single_strip:c002ef3b --ptr c002edc8=single_strip:c002ef75 \
 	--ptr c002edd4=single_strip:c002ef97 --ptr c002ede0=single_strip:c002efb9 \
-	$(foreach a,c002ed50 c002ed5c c002ed68 c002ed74 c002ed80 c002ed8c c002ed98 c002eda4 c002edb0,--ptr $(a)=dual_inactive:c0053aa9)
+	$(foreach a,c002ed50 c002ed5c c002ed68 c002ed74 c002ed80 c002ed8c c002ed98 c002eda4 c002edb0,--ptr $(a)=dual_inactive:c0053aa9) \
+	--ptr c0162f98=dv_saver:c00f23e9
 # DMR ID / NXDN ID menu items (menu.c, see re/menu_notes.md option A): Configuration > System > 993 / 994 / 995 (DMR ID, NXDN ID, Pager RIC), new items 201..203
 #  item table 0xC012F138 relocated: 6 literals + 2 adr->ldr (+ the old table's first word as their literal),
 #  count bounds 201->202 / wrap 200->201, System subgroup 3->4 items; text-editor map via a literal;
@@ -57,7 +60,7 @@ UI_PATCHES = --word c013db98=strip_a:00000000 --word c013dbb8=strip_b:00000000 \
 #  and the adr at 0xC0060208 becomes ldr from the old table's first word, which then holds ed_desc
 MENU_PATCHES = $(foreach a,c003ed58 c005f150 c0069a7c c0088034 c012ea2c c012ef2c,--word $(a)=menu_items:c012f138) \
 	--half c012f0f0=4911:a111 --half c012f118=4807:a007 --word c012f138=menu_items:00050036 \
-	--half c012f106=2ddb:2dc9 --half c012ed3c=2ddb:2dc9 --half c012ed42=22da:22c8 --half c0150430=000a:0003 \
+	--half c012f106=2ddd:2dc9 --half c012ed3c=2ddd:2dc9 --half c012ed42=22dc:22c8 --half c0150430=000a:0003 \
 	--half c005e5f8=4b06:a306 --word c005e614=str_map:00010099 \
 	$(foreach a,c005e850 c005eb7c c005ee5c c005f144 c005f3b8 c005f5c4 c005f8fc c005fbc0 c005ff54,--word $(a)=ed_desc:c0060240) \
 	--half c0060208=480d:a00d --word c0060240=ed_desc:007f7f00 \
@@ -70,6 +73,8 @@ MENU_PATCHES = $(foreach a,c003ed58 c005f150 c0069a7c c0088034 c012ea2c c012ef2c
 #  System (items 198..207, full at 10): 990 Language, 991 Version, item 200 = 992 "DMR Color Code" (in stock's Reset
 #  slot), 993..998 ours, item 207 = 999 Reset (stock's entry). Stock pins "999" (number, voice guide) to item 200:
 #  both compares (cmp #200 @ c012ee3e, c013b0ce) now name 207; the digit keys need nothing (9 = the last item)
+#  Items 217..220 = 650 Clock Format, 651 Main Screen, 652 Voice AGC, 653 DMR RX in a 6th Digital submenu "OpenD74"
+#  (dig_subs; bounds 221 / wrap 220)
 # SD DMR-ID lookup (sdlook.c): Fs task main loop's dispatcher call -> fs_hook (handles 0x01208001, else stock)
 SD_PATCHES = --bl c01644b8=fs_hook:c007fef0
 # digital TX frequency trim (trim.c): TX-on frequency call, list editor 130 for menu item 204 (996)
@@ -83,6 +88,8 @@ TRIM_PATCHES = --bl c00c561e=tx_freq:c00632c4 --bl c00c582c=tx_off:c00c5898 \
 #  (two functions address the table with adr: they become ldr from the old table's first word, which now holds le_desc)
 # (stock beeps on digital channels need no patch: our voice goes through the stock mixer, which plays its beeps
 #  over it as for D-STAR; the former BEEP_PATCHES counted tone-on / tone-off for the DSP to re-create them)
+# band mode icons (modeicon.c, research/mode_icons.md): the 4 display-task calls of the icon draw 0xc00764c4
+ICON_PATCHES = $(foreach a,c0072dfe c0073002 c007307a c00756f6,--bl $(a)=mode_icon_draw:c00764c4)
 # MMDVM modem (mmdvm.c): the Com router's owner-1 (CAT) consumer call c008f3be -> mmdvm_com, which splits MMDVM
 # frames (E0 len cmd ...) out of each received chunk and passes the CAT bytes on to c00c25e2
 MMDVM_PATCHES = --bl c008f3be=mmdvm_com:c00c25e2 \
@@ -96,9 +103,9 @@ STACK_PATCHES = --half c01513e0=0800:0200 --word c01513e4=com_stack:c235573c --w
 # step dispatcher calls and the PA-on call go through mmdvm.c; with mmdvm_term off they call the stock functions
 # version shown on the radio (version.c): version getter c006a72c -> ldr r3,[pc,#0]; bx r3; .word fw_version
 VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730=fw_version:24092500 \
-	--bytes c00000a0=56302e303863202020202020202020:56312e31312e303030202020202020 \
+	--bytes c00000a0=56302e303962202020202020202020:56312e31312e303030202020202020 \
 	--bl c002b0d2=stock_version:c0027a50 --bl c00b6200=stock_version:c0027a50
-# (header version field "V1.11.000" -> "V0.08c": bootloader "Current Version" + update-protocol compare;
+# (header version field "V1.11.000" -> "V0.09b": bootloader "Current Version" + update-protocol compare;
 #  CAT FV and c00b6200 keep reading "V1.11.000" through stock_version)
 # dual D-STAR receive, as the TH-D75 (research/dual_dstar.md): the stock DSP already runs a D-STAR receiver and an
 # AMBE decoder per band and mixes both; only these UI-task checks keep the second band out of DV/DR. DV is allowed
@@ -133,7 +140,7 @@ DIGI_PATCHES = --bl c010b4b0=digi_rx_hook:c010b518 --bl c010b416=digi_arm:c010ce
 SKIN_PATCHES = --bl c00790c6=skin_post:c007833e --ptr c014fe88=skin_refresh:c0070479 --bl c00733d0=skin_widget:c00744dc \
 	--bl c003957e=skin_dispatch:c007039c --bl c012f006=skin_mlist:c00385c0
 image: callerid.elf
-	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(DUAL_PATCHES) $(MMDVM_PATCHES) $(STACK_PATCHES) $(DIGI_PATCHES) $(SKIN_PATCHES) $(LOGO_PATCH)
+	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(ICON_PATCHES) $(DUAL_PATCHES) $(MMDVM_PATCHES) $(STACK_PATCHES) $(DIGI_PATCHES) $(SKIN_PATCHES) $(LOGO_PATCH)
 
 clean:
 	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o digi.o logo.o $(SKIN_OBJ) callerid.elf debugcat.o debugcat.elf

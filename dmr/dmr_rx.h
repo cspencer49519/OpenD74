@@ -58,6 +58,9 @@ typedef struct {
     /* stats */
     uint32_t n_sync_voice, n_sync_data, n_voice_bursts, n_frames;
     uint32_t n_lc_ok, n_lc_bad;
+    uint8_t  emb[128];               /* embedded LC fragments of voice bursts B..E, as received (4 x 32 bits) */
+    int      emb_n;                  /* fragments collected, -1 = wait for a first one */
+    uint32_t n_elc_ok, n_elc_bad;
     dmr_lc_cb lc_cb;
     int      busy;               /* set when a burst decode ran in the last process() call */
     int      sync_only;          /* 1 = count syncs only, never schedule burst decodes (probe use) */
@@ -89,6 +92,7 @@ typedef struct {
     int      cach_tc;
     int      cach_new;           /* set on every parity-checked TACT; the caller clears it */
     uint32_t n_cach_ok, n_cach_bad;
+    uint32_t lc_ts;              /* sample time (last sync symbol) of the data burst whose LC lc_cb reports */
     /* carrier offset of the received downlink: sum of the sync fits' offset/gain (symbol units, 1 = 648 Hz) over
        parity-checked CACHs; the caller reads and clears it (TX frequency trim, dmr/arm/trim.c) */
     float    fofs_sum;
@@ -110,6 +114,7 @@ typedef struct {
 
 void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void *ctx);
 void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n);
+void dmr_rx_ms_sync(int on);         /* sync pattern, all receivers: 0 = BS (default), 1 = MS (simplex) */
 void dmr_rx_restart(dmr_rx_t *rx);   /* after skipping input (idle band) */
 /* a clean 33-byte burst from an MMDVM host (terminal mode): voice (burst 0 = A .. 5 = F) -> voice_cb; a data burst
    (voice = 0) with an LC header / terminator -> lc_cb */

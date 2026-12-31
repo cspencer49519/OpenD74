@@ -5281,6 +5281,30 @@
 "note": ""
 },
 {
+"id": "650",
+"menu": 650,
+"label": "Voice AGC",
+"group": "Digital",
+"sub": "Digital Audio",
+"conf": "H",
+"type": "od74",
+"addr": 4324,
+"size": 8,
+"note": ""
+},
+{
+"id": "651",
+"menu": 651,
+"label": "DMR RX",
+"group": "Digital",
+"sub": "Digital Audio",
+"conf": "H",
+"type": "od74",
+"addr": 4324,
+"size": 8,
+"note": ""
+},
+{
 "id": "700",
 "menu": 700,
 "label": "FM Radio Mode",

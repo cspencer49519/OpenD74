@@ -5690,6 +5690,48 @@
   "notes": ""
  },
  {
+  "menu": 650,
+  "item": 217,
+  "label": "Voice AGC",
+  "kind": 0,
+  "addr": "0x10E4",
+  "len": 8,
+  "enc": "pair32",
+  "mask": "0x70000000",
+  "options": {
+   "0": "Off",
+   "1": "Low",
+   "2": "Normal",
+   "3": "High"
+  },
+  "default": "Normal",
+  "notes": "OpenD74 item. bit 28 of the 0x10E4 pair = AGC off, bits 29-30 its level 0 Normal / 1 Low / 2 High (so an erased / older word reads Normal); speech AGC on the decoded DMR / YSF / NXDN / P25 / M17 voice (DSP), Normal +8 dB and High +14 dB over Low (Normal: a typical speaker near the level without AGC)",
+  "conf": "H",
+  "group": "Digital",
+  "sub": "Digital Audio"
+ },
+ {
+  "menu": 651,
+  "item": 218,
+  "label": "DMR RX",
+  "kind": 0,
+  "addr": "0x10E4",
+  "len": 8,
+  "enc": "pair32",
+  "mask": "0x80800000",
+  "options": {
+   "0": "TG Filter",
+   "1": "TS Filter",
+   "2": "TG+TS Filter",
+   "3": "Monitor"
+  },
+  "default": "Monitor",
+  "notes": "OpenD74 item. 0x10E4 pair: bit 31 = talkgroup filter, bit 23 = timeslot filter (so an erased / older word reads Monitor). TG Filter: a DV/DR channel whose UR is a DMR group call (TG91) plays only calls to that talkgroup; TS Filter: only the UR's timeslot (TG91 = TS2, TG91/1 = TS1; from the repeater's CACH, a simplex hotspot has none and passes); TG+TS both; Monitor every call",
+  "conf": "H",
+  "group": "Digital",
+  "sub": "Digital Audio"
+ },
+ {
   "menu": 992,
   "item": 207,
   "label": "DMR Color Code",

@@ -1,1 +1,1 @@
-#include "../../vocoder/xcode/xc_sys/string.h"
+#include "../../vocoder/dsp_sys/string.h"

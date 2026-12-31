@@ -16,8 +16,8 @@
  *         task 0xd) from the UI's message pool with src = UI, so the "beep done" reply lands in the UI (a reply to this
  *         task is a fatal unknown event: froze the radio). The beep request also powers the speaker amplifier.
  *
- * Stock beeps on digital channels: our voice goes through the stock mixer (hook.c inj_update), which plays its
- * beeps over it as for D-STAR (research/mixer_inject.md).
+ * Stock beeps on digital channels: while the stock DSP plays a beep, its speaker channel is the beep alone and the
+ * DSP hook leaves it as it is (hook.c STOCK_TONE_ON, research/beep_mix_dstar.md).
  *
  * Learned on the way (research/tx_rekey.md): ending TX at DSP-control-task level keeps band A's receive audio off
  * (the radio task still thinks it transmits), and its "key-down done" reply in that state rebooted the radio; going

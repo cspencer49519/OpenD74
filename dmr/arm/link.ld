@@ -11,7 +11,9 @@ SECTIONS
   .skin : { skin*.o(.text .text.* .rodata .rodata.* .data .data.*) } > SKIN
   .skin_bss : { skin*.o(.bss .bss.* COMMON) } > SKIN
   .text : { *(.text .text.*) } > PAD
-  .rodata : { *(.rodata .rodata.*) } > PAD
+  /* the 8-byte gap moves the strings: a pointer to one at 0xC0175D5A read as CR LF under every programming key
+     (thd74flash.py keycheck); if keycheck fails again after a change, change the gap */
+  .rodata : { . = ALIGN(8); . += 8; *(.rodata .rodata.*) } > PAD
   .data : { *(.data .data.*) } > PAD
   .bss : { *(.bss .bss.* COMMON) } > PAD
   /DISCARD/ : { *(.comment) *(.ARM.attributes) *(.note*) }

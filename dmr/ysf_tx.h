@@ -24,6 +24,8 @@ typedef struct {
     /* configuration (set before ysf_tx_start) */
     char     src[10];        /* source callsign, space padded */
     char     dst[10];        /* destination, "**********" = all */
+    char     rid[5];         /* Yaesu radio ID (5 characters; 0 = none). Yaesu radios show the caller's callsign only
+                                when the radio ID (dest "*****" + ID, DCH Rem3+4) and a data record (DCH DT1) come too */
     int      dgid;           /* 0..127 */
     int      n_hdr, n_term;  /* header / terminator frames */
     float    amp;            /* output units for symbol +3 */

@@ -3,6 +3,7 @@
  */
 #include "ysf_rx.h"
 #include "golay24.h"
+#include "vocoder/imbe.h"
 #ifdef YSF_TRACE
 #include <stdio.h>
 #define TRACE(...) printf(__VA_ARGS__)
@@ -320,10 +321,10 @@ YSF_COLD static void service_dch(ysf_rx_t *y)
     }
 }
 
-/* stage 0: slice the frame, decode the FICH, plan the remaining stages */
+/* stage 0: slice the frame (the FICH decode follows as stage 3) */
 YSF_COLD static void service_fich(ysf_rx_t *y)
 {
-    int k, want_dch = 0;
+    int k;
     float ig;
     y->ready = 0;
     y->want_voice = 0;
@@ -336,6 +337,40 @@ YSF_COLD static void service_fich(ysf_rx_t *y)
         wr(y->frame, bit, d >> 1); wr(y->frame, bit + 1, d & 1);
     }
     TRACE("frame ts %u g %.1f c %.1f -> refit g %.1f c %.1f ", y->ready_ts, y->g, y->c, ls_g, ls_c);
+    y->stage = 3;                          /* the FICH decode in the next slice: each half ~40k cycles */
+}
+
+/* VW (voice FR mode): the payload's five 144-bit blocks are IMBE frames with P25's FEC (imbe_ecc); in the first
+   frame after the header (FN 0, FT 1) the first three hold data (the radio id), so only the last two are voice.
+   Within a block, bit 24 r + j of the code word (rows c0..c7 in order, MSB first) is sent at 6 j + (r ^ (j & 1)). */
+YSF_COLD static void decode_vw_voice(ysf_rx_t *y)
+{
+    static const unsigned char rlen[8] = {23, 23, 23, 23, 15, 15, 15, 7};
+    char fr[8][23], d[88];
+    int off = 30 * 8 + y->vw_j * 144, r = 0, t = 0, i, errs;
+    for (i = 0; i < 144; i++) {
+        fr[r][rlen[r] - 1 - t] = (char)rd(y->frame, off + 6 * (i % 24) + ((i / 24) ^ (i & 1)));
+        if (++t == rlen[r]) { r++; t = 0; }
+    }
+    errs = imbe_ecc(fr, d, 0);
+    y->n_vframes++;
+    y->n_vch_errs += (uint32_t)errs;
+    if (y->imbe_cb) y->imbe_cb(y->ctx, d, errs);
+    y->vw_j++;
+}
+
+/* the stage that plays the frame's voice: VW starts at its first voice block */
+static int voice_stage(ysf_rx_t *y)
+{
+    if (y->dt != 3) return 2;
+    y->vw_j = y->fn == 0 && y->ft == 1 ? 3 : 0;
+    return 4;
+}
+
+/* stage 3: decode the FICH, plan the remaining stages */
+YSF_COLD static void service_fich_dec(ysf_rx_t *y)
+{
+    int want_dch = 0;
     if (!decode_fich(y)) {
         TRACE("FICH BAD\n");
         y->n_fich_bad++;
@@ -359,7 +394,7 @@ YSF_COLD static void service_fich(ysf_rx_t *y)
         y->dt = y->fich[2] & 3;
         y->dgid = y->fich[3] & 0x7F;
         TRACE("FI %d DT %d FN %d FT %d DGID %d\n", y->fi, y->dt, y->fn, y->ft, y->dgid);
-        y->last_vd2 = y->fi == 1 && y->dt == 2;
+        y->last_vd2 = y->fi == 1 && (y->dt == 2 || y->dt == 3);
         if (y->fi == 0 || y->fi == 2) {
             if (y->fi == 0) y->n_hdr++; else { y->n_term++; y->fly_ok = 0; }
             want_dch = 1;
@@ -367,11 +402,14 @@ YSF_COLD static void service_fich(ysf_rx_t *y)
             y->n_vd2++;
             want_dch = y->fn <= 1;
             y->want_voice = 1;
+        } else if (y->fi == 1 && y->dt == 3) {
+            y->n_vw++;
+            y->want_voice = 1;
         } else {
-            y->n_other_dt++;                       /* V/D mode 1, voice FR (IMBE), data FR: not yet */
+            y->n_other_dt++;                       /* V/D mode 1, data FR: not yet */
         }
     }
-    y->stage = want_dch ? 1 : y->want_voice ? 2 : 0;
+    y->stage = want_dch ? 1 : y->want_voice ? voice_stage(y) : 0;
 }
 
 int ysf_rx_service(ysf_rx_t *y)
@@ -381,12 +419,14 @@ int ysf_rx_service(ysf_rx_t *y)
     if (st == 0 && !y->ready) return 0;
     t0 = y->tsc ? y->tsc() : 0;
     if (st == 0) service_fich(y);
-    else if (st == 1) { service_dch(y); y->stage = y->want_voice ? 2 : 0; }
+    else if (st == 3) service_fich_dec(y);
+    else if (st == 1) { service_dch(y); y->stage = y->want_voice ? voice_stage(y) : 0; }
+    else if (st == 4) { decode_vw_voice(y); if (y->vw_j >= 5) y->stage = 0; }
     else { decode_vd2_voice(y); y->stage = 0; }
     if (y->tsc) {
         uint32_t dt = y->tsc() - t0;
         if (dt > y->dec_cyc_max) y->dec_cyc_max = dt;
-        if (dt > y->stage_cyc_max[st]) y->stage_cyc_max[st] = dt;
+        if (dt > y->stage_cyc_max[st == 3 ? 0 : st == 4 ? 2 : st]) y->stage_cyc_max[st == 3 ? 0 : st == 4 ? 2 : st] = dt;   /* FICH: both halves; VW: voice */
     }
     return 1;
 }

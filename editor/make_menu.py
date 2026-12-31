@@ -51,7 +51,7 @@ def convert(x):
     addr = int(a, 16) if a else None
     if m in OWN_TAB or m in SKIP or x['conf'] == 'L' or 'not a setting' in enc or enc in ('view', 'screen', 'runtime'):
         return []
-    if m >= 992:
+    if m >= 992 or m in (650, 651):
         return [base(x, type='od74', addr=addr, size=x['len'])]
     if m == 500:                                    # CALL-SSID, split by the radio's setter into 0x1200 + 0x1206
         return [base(x, type='aprscall', addr=0x1200, size=9, max=9, cs='call')]

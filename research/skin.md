@@ -97,6 +97,15 @@ skin_mlist made); a subgroup list (state [4] = 0x5F, or the title is the grid's 
 of a kind-0 item (its title is the item's label: the row the cursor starts on gets the tick); checkboxes; two-line
 lists; widget rows (one row = a large value card, several = rows, value lines joined); text entry; message; range.
 
+**Call pop-up (mode 0).** A call addressed to us opens stock's call pop-up without leaving mode 0 and without the
+overlay flag: state byte 0xC235D510 = 2 (3 also open), record 0xC235CAD0 (+4 MY, +0xC suffix, +0x10 / +0x18 RPT1 / 2,
++0x20 UR, 8 each, suffix 4; +0x28 message, 20). jcmerg's ds_call (ui.c) puts our modes' calls in the same record (the
+suffix is the mode: "DMR ", "YSF ", "NXDN", "M17 ", "P25 "), and stock opens the pop-up for them too. While it is open
+(about 22 s or until a key) stock clears the band's icon states and stops updating the S-meter, and the first key only
+closes it. screen() returns 2 then and menu_build draws a call card (SK_M_CALL): title "Call · mode", the time it
+opened, the caller, the name (sk_call for our modes, else the message line), the target or UR / RPT, and the soft keys
+stock posted on the main screen (0x6000e1 in mode 0: Back / OK).
+
 **Message pop-up (mode 0x20).** A page or a new APRS message: 0x600141 / 0x600011 / 0x600041 (icons, ignored here),
 then type-3 text rows: row 0 " \x1c\x1a" + sender ("PG" + RIC for a page) + the time "hh:mm", rows 1..5 the text cut
 every 19 characters; soft keys Back / Detail. With 0x1c in row 0 (`mc.pop`) the session starts from the main screen

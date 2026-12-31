@@ -23,6 +23,8 @@
 
 /* one 20 ms voice frame: 49 AMBE+2 parameter bits (mbelib ambe_d order) */
 typedef void (*ysf_voice_cb)(void *ctx, const char d[49], int errs);
+/* VW (voice FR mode): an IMBE frame's 88 data bits after its FEC (as P25), errs = corrected bits */
+typedef void (*ysf_imbe_cb)(void *ctx, const char d[88], int errs);
 /* callsign info: kind 0 = header, 1 = V/D2 in-call (late entry), 2 = terminator;
    src/dst are 10 chars, space padded (not NUL terminated); either may be NULL */
 typedef void (*ysf_call_cb)(void *ctx, int kind, const char *src, const char *dst, int dgid);
@@ -38,27 +40,29 @@ typedef struct {
     float    sv[YSF_SYMS - YSF_SYNC_SYMS];
     int      ready;              /* complete frame waiting for ysf_rx_service() */
     uint32_t ready_ts;
-    /* decode is split over blocks: 0 = idle, 1 = DCH pending, 2 = voice pending */
-    int      stage, want_voice;
+    /* decode is split over blocks: 0 = idle, 1 = DCH pending, 2 = voice pending, 3 = FICH decode pending,
+       4 = VW voice pending (one IMBE frame per call, vw_j next) */
+    int      stage, want_voice, vw_j;
     uint8_t  frame[120];         /* sliced frame being decoded: sync(5) FICH(25) payload(90) */
     /* flywheel over missed syncs */
     uint32_t expect;
     int      fly_ok, fly_run;
     int      on_grid;            /* frame being collected started on the expected grid */
-    int      last_vd2, assumed_run;
+    int      last_vd2, assumed_run;   /* last_vd2: the call is voice (V/D mode 2 or VW), FICH loss is bridged */
     /* last FICH */
     uint8_t  fich[6];
     int      fi, dt, fn, ft, dgid;
     char     src[10], dst[10];
     int      have_src;
     /* stats */
-    uint32_t n_sync, n_fly, n_fich_ok, n_fich_bad, n_hdr, n_term, n_vd2, n_other_dt;
+    uint32_t n_sync, n_fly, n_fich_ok, n_fich_bad, n_hdr, n_term, n_vd2, n_vw, n_other_dt;
     uint32_t n_csd_ok, n_csd_bad, n_vframes, n_vch_errs, n_assumed;
     uint32_t last_ok_t;          /* front-end time of the last good FICH */
     uint32_t dec_cyc_max;        /* worst single ysf_rx_service() call (one stage) */
     uint32_t stage_cyc_max[3];   /* per stage: FICH, DCH, voice */
     uint32_t (*tsc)(void);
     ysf_voice_cb voice_cb;
+    ysf_imbe_cb  imbe_cb;        /* VW voice; set after ysf_rx_init (0: VW is not played) */
     ysf_call_cb  call_cb;
     void    *ctx;
 } ysf_rx_t;

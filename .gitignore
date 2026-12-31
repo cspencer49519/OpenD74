@@ -82,6 +82,7 @@ dmr/dsp/*.d
 dmr/dsp/*.map
 dmr/dsp/c2/
 dmr/dsp/xc/
+dmr/dsp/xo/
 tools/ambe49_dec
 tools/dstar_dec
 tools/xcode_test
@@ -94,3 +95,6 @@ work/
 # Kenwood TH-D75 updater and extracted images (never commit vendor firmware)
 /TH-D75_*.zip
 re/d75/
+
+# ---- user databases for the SD card (tools/dmrdb.py output; personal data, never commit)
+*.DB

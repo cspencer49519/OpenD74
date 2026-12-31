@@ -3,6 +3,52 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## V0.09b (2026-12-31)
+
+Merges three pull requests: jcmerg's #10 (closed by its author, ported onto V0.08c by hand; their work continues in
+[0xD74](https://github.com/jcmerg/0xD74)) and Sam Grimee's #13 and #14.
+
+### Added
+- **Our modes in the stock call display and RX history** (#10). DMR, YSF, NXDN, P25 and M17 calls appear like a
+  D-STAR call, with the caller, the UR field and a message line, in DV and DR, and go into the radio's RX history. DMR
+  UR shows the talkgroup with its timeslot (`TG91/1`) and the message line the name and the talkgroup name; YSF shows
+  the DG-ID and DN / VW, NXDN the RAN, P25 the NAC, M17 the CAN.
+- **Mode icons** DMR, YSF, NXD, M17 and P25 in place of DV/DR on the stock screen while one of these calls is on the
+  band, or while UR selects the mode (#10).
+- **YSF Voice/Fullrate (VW) receive**, next to DN (#10).
+- **Voice AGC** for the digital modes: menu **652** (Off, Low, Normal, High; default Normal) (#10).
+- **DMR receive filter**: menu **653 DMR RX** (TG Filter, TS Filter, TG+TS Filter, Monitor; default Monitor) (#10).
+  See [DMR receive filter](README.md#dmr-receive-filter).
+- **Call card** on the new main screen: a call addressed to you (a D-STAR call to your callsign, or one of our modes'
+  calls in the stock call display) opens stock's call pop-up, which the new main screen now draws in its own style:
+  caller, name or message, talkgroup or UR / RPT, the time, and stock's Back / OK. Before, that pop-up was invisible
+  under the new main screen, blanked the band's labels and S-meter, and swallowed the next key.
+- **DMR Simplex receives MS syncs** (#14): with menu 997 on DMR Simplex the receiver looks for both sync patterns, so
+  calls from simplex hotspots such as the openSPOT3 are decoded. Transmitting to them doesn't work yet.
+
+### Changed
+- **AMBE+2 uses xombe** (MIT) for receive and for the D-STAR → AMBE+2 transcoder on transmit, in place of mbelib /
+  mbelib-neo; P25 voice is played by xombe as well (#10). mbelib-neo is no longer part of OpenD74.
+- **YSF transmits 12 dB lower than DMR**, measured against a Yaesu radio's own transmission, and Yaesu radios now show
+  the caller's callsign (#10).
+- The stock-mixer voice path of V0.08b is now jcmerg's original (V0.08b ported it from this PR); the M17 level comes
+  from the PR's AGC and Codec2 headroom instead of our fixed gain. Our Codec2 prebuffer and fades stay.
+- The OpenD74 settings are 650 Clock Format, 651 Main Screen, 652 Voice AGC, 653 DMR RX (the PR had numbered its two
+  650 / 651).
+- `install.py` on Linux names the group the radio's port really belongs to (`uucp` on Arch-based systems) when access
+  is refused, and retries for 3 s while the port is being set up (#13).
+
+### Fixed
+- **Short dropouts with Battery Saver on** during DMR / YSF / NXDN / M17 / P25 traffic (#10).
+- **Crackling** in quiet passages and at the start and end of DMR and YSF overs; a short "pip" at the start of a YSF
+  call; the channel knob making digital voice louder; after DV → DR during a call the call stayed muted (#10).
+- **Cleaner DMR, YSF, NXDN and P25 transmissions**: the transcoder's work is spread more evenly, so the signal no longer
+  comes out late about fifty times a second; **M17 transmissions** no longer break up at an MMDVM hotspot (#10).
+- In VFO, stock's "Program No.0" label (the frequency inside a program-scan range) now reads VFO on the main screen.
+
+Tested on a TH-D74A: FM and D-STAR key-ups, DMR / YSF / NXDN / P25 parrots and the M17 echo (TX and RX), the call card,
+menus 650–653, and terminal-mode RF-off (the PA stayed off on terminal key-ups, nothing on the HackRF).
+
 ## V0.08c (2026-12-31)
 
 ### Changed

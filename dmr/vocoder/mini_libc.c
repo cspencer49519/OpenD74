@@ -98,3 +98,18 @@ static uint32_t rng = 0x2545F491u;
 int m_rand_const;
 int m_rand(void) { if (m_rand_const) return 16384; rng = rng * 1103515245u + 12345u; return (int)((rng >> 16) & 0x7FFF); }
 void m_srand(unsigned s) { rng = s; }
+
+#ifdef __TMS320C6X__
+/* 64-bit unsigned division (xombe's running error rate, once per frame): libgcc's version pulls in its unwinder
+   (abort, __exidx_*), which this image does not have */
+unsigned long long __c6xabi_divull(unsigned long long n, unsigned long long d)
+{
+    unsigned long long q = 0, r = 0;
+    int i;
+    for (i = 63; i >= 0; i--) {
+        r = (r << 1) | ((n >> i) & 1u);
+        if (r >= d) { r -= d; q |= 1ull << i; }
+    }
+    return q;
+}
+#endif

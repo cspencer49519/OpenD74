@@ -39,7 +39,7 @@ segments, and the radio keeps every stock feature.
 | Mode | Receive | Transmit | Voice codec |
 |---|---|---|---|
 | DMR (Tier II) | yes, caller ID + talkgroup names | yes (group / private call, TS1/TS2, color code) | AMBE+2 |
-| YSF / System Fusion (V/D mode 2) | yes | yes (DG-ID) | AMBE+2 |
+| YSF / System Fusion (V/D mode 2, Voice/Fullrate) | yes | yes (DG-ID) | AMBE+2 |
 | NXDN48 | yes | yes (talk group / unit call, RAN) | AMBE+2 |
 | M17 | yes | yes | Codec2 3200 |
 | P25 Phase 1 | yes, caller ID + talkgroup | yes (group / unit call) | IMBE |
@@ -71,10 +71,14 @@ Also included:
   shift and tone, a segmented S-meter, a red outline while transmitting and the battery in percent; the menu, its
   lists, editors and confirmations, and the memory channel list in the same style. Switch back to the stock screens in
   menu 651. See [Main screen](#main-screen).
-- **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database.
+- **Caller ID** on the main screen, with a last-heard line after the call and DMR names from an SD-card database. A
+  call addressed to you opens a call card (caller, name, talkgroup) like stock's D-STAR call pop-up.
+- **Our modes in the stock call display and RX history** (jcmerg): DMR, YSF, NXDN, M17 and P25 calls are listed in
+  the RX history like D-STAR calls, and the stock screen shows them with mode icons (DMR, YSF, NXD, M17, P25).
+- **Voice AGC** for the digital modes (menu 652) and a **DMR receive filter** by talkgroup and timeslot (menu 653).
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
 - **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, Hotspot / Terminal and P25 NAC
-  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V0.08c, also shown as "Current Version" in
+  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V0.09b, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working. The NAVITRA items
   (APRS → Others 586–589), hidden by stock outside Japan, are shown on every model.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
@@ -270,10 +274,11 @@ The codeplug editor, with made-up data:
 * **No Kenwood firmware is included or distributed.** You need a copy of Kenwood's TH-D74 V1.11 updater. The installer or build extracts
   the stock segments from it and patches them locally. The resulting images contain Kenwood's code: do not
   redistribute them.
-* **Codec patents:** this repository contains these codecs as source and, in `firmware/opend74.patch`, compiled. AMBE+2 voice is decoded and encoded with open-source code (mbelib, mbelib-neo), and P25's IMBE
-  voice is decoded with code derived from mbelib and encoded by re-quantizing the D-STAR voice model. Some
-  jurisdictions may still have active patents on it (mbelib-neo's documentation names US 8,359,197). Check what
-  applies to you.
+* **Codec patents:** this repository contains these codecs as source and, in `firmware/opend74.patch`, compiled.
+  AMBE+2 voice is decoded and encoded (transcoded from the radio's own D-STAR AMBE) with open-source code (xombe).
+  P25's IMBE voice is played by xombe as well (only the IMBE bits' error correction and dequantization use code and
+  tables derived from mbelib) and encoded by re-quantizing the D-STAR voice model. Some jurisdictions may still have
+  active patents on these codecs (xombe's README carries a note). Check what applies to you.
 * Not affiliated with Kenwood / JVCKENWOOD, DVSI, or any network named here.
 
 ## How it works (short)
@@ -313,6 +318,22 @@ decompiles are in `re/`.
 Memory names are matched by prefix, ignoring case: `DMR HS`, `m17 local` and so on. On a digital-only channel the
 stock audio is muted while a signal plays that we are not decoding. This keeps, for example, D-STAR traffic on a
 shared hotspot frequency from coming through as noise.
+
+### DMR receive filter
+
+**Menu 653 DMR RX** (jcmerg) applies to a DV/DR channel whose UR is a DMR target:
+
+| Setting | Plays |
+|---|---|
+| `TG Filter` | only group calls to the UR's talkgroup (`TG91`), on either timeslot |
+| `TS Filter` | every call on the UR's timeslot (`TG91` = TS2, `TG91/1` or a memory name `… TS1` = TS1) |
+| `TG+TS Filter` | only group calls to that talkgroup on that timeslot |
+| `Monitor` (default) | every call |
+
+A call you join late stays muted under `TG Filter` until its embedded LC names the talkgroup (under a second). The
+timeslot comes from the repeater's CACH; a simplex hotspot sends none, so there the timeslot filter lets everything
+through. Channels without a DMR target, such as `DMR…` memory channels, play every call. When both timeslots carry
+calls that pass, the radio follows the first one it hears until that call ends.
 
 **D-STAR on both bands.** Put band A and band B in DV with [MODE] (or one of them in DR): each band decodes
 D-STAR on its own and both voices play together. PTT transmits on the operating band. A band whose UR is one of
@@ -500,6 +521,8 @@ Settings, in **Menu → Digital → 65 OpenD74**:
 |---|---|---|
 | 650 | Clock Format | 24 Hour, 12 Hour |
 | 651 | Main Screen | OpenD74, Stock |
+| 652 | Voice AGC | Off, Low, Normal (default), High: evens out the level of digital voice (DMR, YSF, NXDN, M17, P25) |
+| 653 | DMR RX | TG Filter, TS Filter, TG+TS Filter, Monitor (default): see [DMR receive filter](#dmr-receive-filter) |
 
 The top bar has the clock, key lock, new-message, GPS (grey while searching), Bluetooth and SD card icons and the
 battery in percent (green while charging, red at 15 % or less; the radio reports it in steps of about 9 %). During a
@@ -623,7 +646,8 @@ Files live in `/KENWOOD/TH-D74/DMR/` on the radio's microSD:
 ### Hotspot notes
 
 Tested with an MMDVM duplex hotspot.
-- **DMR:** tested on a duplex hotspot (BrandMeister). Simplex hotspots are untested.
+- **DMR:** tested on a duplex hotspot (BrandMeister). On a simplex hotspot
+  (openSPOT3, 997 = DMR Simplex) receiving works, but transmitting to it doesn't yet.
 - **NXDN:** needs a matching RAN.
 - **M17:** needs an M17-capable stack, because upstream MMDVMHost dropped M17. Examples: WPSD, or an M17 gateway.
 - **P25:** enable P25 in the hotspot (Pi-Star: P25 Mode + P25 Network). The radio's NAC (menu 998) must match the
@@ -759,7 +783,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the OpenD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V0.08c**.
+   **Menu → Configuration → System → 991 Version** should show **V0.09b**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -772,7 +796,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows OpenD74's version (V0.08c). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows OpenD74's version (V0.09b). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
@@ -801,8 +825,8 @@ dmr/                     receivers / transmitters (freestanding C, host + DSP):
   dsp/                   DSP hook (hook.c), entry, linker script, image build
   arm/                   ARM patch: caller ID, UI, menus, SD services, logo, MMDVM modem / terminal mode,
                          APRS digipeater, main screen (skin*.c)
-  vocoder/               AMBE+2 and IMBE: mbelib (ISC), mbelib-neo subset (GPL-2.0+), D-STAR -> AMBE+2 transcoder,
-                         IMBE encoder (re-quantizes the D-STAR voice model)
+  vocoder/               AMBE+2 and IMBE: xombe (MIT: AMBE+2 decoder, D-STAR -> AMBE+2 transcoder), mbelib-derived IMBE FEC
+                         and dequantization (ISC; xombe synthesizes), IMBE encoder (re-quantizes the D-STAR voice model), voice AGC
   codec2/                Codec2 3200 subset (LGPL-2.1) + staged decoder/encoder for the DSP
   test/                  host tests (some need reference clones under ref/, see dmr/test/Makefile)
 install.py               installer: Kenwood's updater + firmware/opend74.patch -> radio
@@ -824,7 +848,11 @@ PLAN.md                  engineering log
 * swiftraccoon, TH-D75 firmware tools: https://github.com/swiftraccoon/thd75-fw
 * LA3QMA, TH-D74 CAT command reference: https://github.com/LA3QMA/TH-D74-Kenwood
 * geepot, Ghidra C6000 module: https://github.com/geepot/ghidra-c6000
-* mbelib: https://github.com/szechyjs/mbelib, and mbelib-neo: https://github.com/arancormonk/mbelib-neo
+* xombe (x0rro), the AMBE+2 decoder and the D-STAR -> AMBE+2 transcoder: https://github.com/x0rro/xombe
+* mbelib: https://github.com/szechyjs/mbelib
+* mbelib-neo (https://github.com/arancormonk/mbelib-neo) and urfd-ng's tcd, used as test references (not included)
+* jcmerg: the stock mixer injection, xombe integration, voice AGC, DMR receive filter, mode icons and our modes in the
+  stock call display (GitHub PR #10; their project continues as https://github.com/jcmerg/0xD74)
 * DSD, DMR AMBE interleave tables: https://github.com/szechyjs/dsd
 * Codec2 (David Rowe): https://github.com/drowe67/codec2
 * G4KLX MMDVMHost and the M17 Project's libm17, used as test references (not included)
@@ -845,7 +873,7 @@ Keep test transmissions on parrots and echoes, and keep `make` producing images 
 OpenD74 is released under the **GNU General Public License v2.0 or later** (`LICENSE`). Included third-party code
 keeps its own licence:
 
-* `dmr/vocoder/neo/`: mbelib-neo, GPL-2.0-or-later (`dmr/vocoder/neo/LICENSE`, `SOURCE`);
+* `dmr/vocoder/xombe/`: xombe, MIT (`dmr/vocoder/xombe/LICENSE`, `SOURCE`);
 * `dmr/vocoder/` mbelib files and the DSD tables in `dmr/dmr_rx.c`: ISC (`dmr/vocoder/COPYRIGHT.mbelib`);
 * `dmr/codec2/`: Codec2, LGPL-2.1 (`dmr/codec2/COPYING`, `README`);
 * `tools/thd74fw.py`: GPL-3.0 (based on DD4CR's work);

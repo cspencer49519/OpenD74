@@ -61,11 +61,13 @@ typedef struct {
 void sk_render(uint16_t *fb, const sk_state_t *s);
 
 /* menus: the group grid (stock display mode 5), lists (subgroups, items: mode 1 / 4) and the value editor */
-enum { SK_M_GRID, SK_M_LIST, SK_M_EDIT, SK_M_VALUE, SK_M_TEXT, SK_M_MSG, SK_M_POP };   /* VALUE: one value, large (row[0].label);
+enum { SK_M_GRID, SK_M_LIST, SK_M_EDIT, SK_M_VALUE, SK_M_TEXT, SK_M_MSG, SK_M_POP, SK_M_CALL };   /* VALUE: one value, large (row[0].label);
                                                                        TEXT: text entry (text, cur); MSG: a message
                                                                        (confirmations): row[].label lines, .flags 2 =
                                                                        centred; POP: a received message / page
-                                                                       (title the sender, num the time, text) */
+                                                                       (title the sender, num the time, text); CALL: the call pop-up
+                                                                       (row[0] caller / name or message, row[1..2]
+                                                                       details) */
 #define SK_MROWS 6
 enum { SK_R_MORE = 1, SK_R_CHECK = 2, SK_R_BOX_ON = 4, SK_R_BOX_OFF = 8, SK_R_USE = 16 };   /* chevron, current value,
                                                                        checkbox, the "USE" badge (Packet Path) */

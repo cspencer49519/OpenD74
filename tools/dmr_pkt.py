@@ -239,6 +239,26 @@ def main():
     prev = None
     al_last = {}
     for t, k, a, b, c in hwsnap:
+        if k == 0xF0:   # debug build -DDBG_USB_SPK: speaker hand-over dmr_process -> dmr_txpack
+            print(f'  spk hand-over @{t:7.2f}s: txpack calls {a}, blocks with 0 packs {b & 0xFFFF} / >1 packs {b >> 16}, '
+                  f'voice blocks lost {c & 0xFFFF}, packs without voice {c >> 16}')
+        if k == 0xD0:   # debug build -DDBG_DMA: packs that came after the DMA had started reading their half
+            print(f'  dma @{t:7.2f}s: late packs {a} of {c}, worst {b} samples already played')
+        if k == 0xE0 and a & 0xFFFF:   # speech AGC (menu 650): open frames' gain in this status window
+            s16 = lambda v: v - 65536 if v >= 32768 else v
+            print(f'  AGC @{t:7.2f}s: frames open {a & 0xFFFF} shut {a >> 16}, gain mean {s16(b & 0xFFFF) / 10:+.1f} dB '
+                  f'min {s16(c & 0xFFFF) / 10:+.1f} max {s16(b >> 16) / 10:+.1f}, level mean {s16(c >> 16) / 10:.1f} dB')
+        if k == 0xE1 and (a or b or c):
+            h = [(w >> s) & 0x3FF for w in (a, b, c) for s in (0, 10, 20)]
+            print(f'  AGC hist @{t:7.2f}s: ' + ' '.join(f'{lo:+d}..{lo + 6:+d}:{n}' for lo, n in zip(range(-12, 42, 6), h)))
+        if k == 0xD2:
+            print(f'  dma @{t:7.2f}s: late packs whose half did not hold their samples yet (clicks): {a}')
+        if k == 0xD1:
+            print(f'  dma @{t:7.2f}s: dmr_process start -> pack {a / 278.4092:.0f}..{b / 278.4092:.0f} us, '
+                  f'prefills skipped (DMA already in the half) {c} since boot')
+        if k == 0xF1:   # debug build -DDBG_USB_SPK: interval between dmr_process calls (nominal 139205 TSC = 0.5 ms)
+            print(f'  block interval @{t:7.2f}s: max {a / 278409.2:.3f} ms, min {b / 278409.2:.3f} ms, '
+                  f'late >0.75 ms {c & 0xFFFF}, >1.5 ms {c >> 16}')
         if k in (12, 13, 14) and (a or b or c):
             print(f'  UR scan @{t:7.2f}s ({k - 11}): ' + ' '.join(f'{v & 0x0FFFFFFF if k == 14 and v == c else v:#010x}' for v in (a, b, c) if v))
         if k in (7, 10) and (a or b or c):
@@ -249,6 +269,12 @@ def main():
             print(f'  xcode @{t:7.2f}s: average cycles, stages {"1-6" if k == 9 else "7-9"}: ' + ', '.join(f'{v}' for v in (st if k == 9 else st[:3])))
         if k == 8 and a:
             print(f'  xcode @{t:7.2f}s: frames {a}, FIFO underruns {b}, oldest-frame drops {c & 0xFFFF}, busy skips {c >> 16}')
+        if k == 0x40:   # debug build -DDBG_PROF
+            print(f'  prof @{t:7.2f}s mean cycles: inj_update {a}, ann_poll {b}, tail {c}')
+        if k == 0x41:
+            print(f'  prof @{t:7.2f}s max cycles : inj_update {a}, ann_poll {b}, tail {c}')
+        if k == 0x42:
+            print(f'  prof @{t:7.2f}s head mean {a} max {b}; whole dmr_process max {c}')
         if k == 0x20:
             print(f'  NXDN @{t:7.2f}s: syncs A {a & 0xFFFF} B {a >> 16}, LICH ok A {b & 0xFFFF} B {b >> 16}, '
                   f'SACCH ok {c & 0xFFFF}, voice frames {c >> 16}')
@@ -288,6 +314,16 @@ def main():
         if k == 0x2D:
             print(f'  M17 TX @{t:7.2f}s: encoded {a & 0xFFFF} dropped {a >> 16}, queue empty {b & 0xFFFF}, M17 frames sent {b >> 16}, '
                   f'mic source {["tx in", "0x11827370", "0x11827390"][c & 15] if (c & 15) < 3 else c & 15} gain code {(c >> 4) & 15}, tx kind {(c >> 8) & 15}')
+        if k == 0x18:
+            print(f'  TX hook @{t:7.2f}s: worst call {a} cycles, calls >100k {b & 0xFFFF}, late intervals {b >> 16}, worst interval {c} cycles')
+        if k == 0x1A:
+            w = [(v >> s & 0xFFFF) * 16 for v in (a, b, c) for s in (0, 16)]
+            print(f'  xc parts @{t:7.2f}s: phase 0 parts 0-2 {w[0]} {w[1]} {w[2]}, phase 1 parts 0-2 {w[3]} {w[4]} {w[5]}')
+        if k == 0x1B:
+            w = [(v >> s & 0xFFFF) * 16 for v in (a, b, c) for s in (0, 16)]
+            print(f'  xc parts @{t:7.2f}s: phase 1 parts 3-7 {w[0]} {w[1]} {w[2]} {w[3]} {w[4]}')
+        if k == 0x19:
+            print(f'  TX hook @{t:7.2f}s: calls {a}')
         if k == 0x2E:
             print(f'  M17 TX @{t:7.2f}s: mic peak (x32768) tx in {a}, 0x11827370 {b}, 0x11827390 {c}')
         if k == 0x30:
@@ -348,6 +384,32 @@ def main():
         if st != prev:
             print(f'  TX gain @{t:7.2f}s: {st}')
             prev = st
+    lsf = {}
+    for t, k, a, b, c in hwsnap:                       # DSP DBG_M17_LSF: band B's last M17 LSF
+        if k in (0x16, 0x17): lsf.setdefault(round(t, 1), {})[k] = (a, b, c)
+    prev = None
+    for t in sorted(lsf):
+        r = lsf[t]
+        if len(r) < 2: continue
+        raw = b''.join(x.to_bytes(4, 'big') for x in r[0x16] + r[0x17])   # type[2] meta[14] crc[2] src[6]
+        def b40(v):
+            n = int.from_bytes(v, 'big'); o = ''
+            while n: o += ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.'[n % 40]; n //= 40
+            return o
+        typ, meta, src = raw[0:2], raw[2:16], raw[18:24]
+        st = f'src {b40(src)} type {typ.hex()} meta {meta.hex()} (as callsigns: {b40(meta[0:6])!r} {b40(meta[6:12])!r})'
+        if st != prev:
+            print(f'  M17 LSF @{t:7.1f}s: {st}')
+            prev = st
+    prev = None
+    for t, k, a, b, c in hwsnap:                       # ARM AF_DEBUG (rattle hunt): speaker-path changes
+        if k != 15: continue
+        cur = (a & 0xFFFF, a >> 16, b, (c >> 16) & 0x7FFF, c >> 31)
+        if prev is None or cur != prev:
+            d = (lambda i: cur[i] - prev[i]) if prev else (lambda i: 0)
+            print(f'  AF @{t:7.2f}s: GPIO change events {cur[0]} (+{d(0)}), src-mask changes {cur[1]} (+{d(1)}), '
+                  f'mask {c & 0xFFFF:04x}, our AF msgs {cur[3]} (+{d(3)}), bank0 flipped bits {b:08x}, bank1-4 flipped {cur[4]}')
+        prev = cur
     if '--hw' in sys.argv:
         last = None
         rows = {}

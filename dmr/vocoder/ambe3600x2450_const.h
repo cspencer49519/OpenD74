@@ -151,6 +151,9 @@ const int AmbeVuv[32][8] = {
 /*
  * Log Magnitude Prediction Residual Block Lengths
  */
+/* Row 20 (L = 20) is DVSI's 4, 5, 5, 6, not the 4, 4, 6, 6 TIA-102.BABA-1 Annex C prints: inferred from DVSI's output
+   by mbelib-neo (docs/dvsi-parity.md, "AMBE block lengths at 20 harmonics", 2026-12). The transcoder shares this table
+   (XC_SHARED_AMBE_TABLES) and its mbelib-neo decoder / encoder read the same row. */
 const int AmbeLmprbl[57][4] = {
   {0, 0, 0, 0,},
   {0, 0, 0, 0,},
@@ -172,7 +175,7 @@ const int AmbeLmprbl[57][4] = {
   {3, 4, 5, 5,},
   {4, 4, 5, 5,},
   {4, 4, 5, 6,},
-  {4, 4, 6, 6,},
+  {4, 5, 5, 6,},
   {4, 5, 6, 6,},
   {4, 5, 6, 7,},
   {5, 5, 6, 7,},
