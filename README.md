@@ -89,8 +89,17 @@ Also included:
 
 ## Screenshots
 
-These are taken from the radio's own framebuffer over USB with `tools/thd74dbg.py shot`, while real calls came back
-from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are blanked.
+The new main screen (host preview, placeholder callsigns) and the menu (from the radio's framebuffer):
+
+<img src="docs/images/main_screen.png" width="720">
+
+<img src="docs/images/menu_screens.png" width="720">
+
+More on both in [Main screen](#main-screen).
+
+The captures below show the calls of each mode on the **stock main screen** (menu 651 = Stock, and the screen of
+earlier versions). They are taken from the radio's own framebuffer over USB with `tools/thd74dbg.py shot`, while real
+calls came back from hotspot parrots. Exceptions are marked. The tester's callsign and IDs are blanked.
 
 <table>
   <tr>
