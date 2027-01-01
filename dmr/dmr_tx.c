@@ -222,10 +222,23 @@ TX_COLD static void make_lc(dmr_tx_t *t)
     }
 }
 
+/* Idle burst (ETSI TS 102 361-1 Annex D.2 Idle message, the "PR FILL" payload MMDVM sends; checked bit for bit
+   against MMDVMHost's DMR_IDLE_DATA), our colour code, data type 9 (Idle), the call's data sync */
+TX_COLD static void idle_burst(dmr_tx_t *t)
+{
+    static const uint8_t idle_msg[12] = { 0xFF, 0x83, 0xDF, 0x17, 0x32, 0x09, 0x4E, 0xD1, 0xE7, 0xCD, 0x8A, 0x91 };
+    int i;
+    for (i = 0; i < 33; i++) t->idle[i] = 0;
+    bptc19696(idle_msg, t->idle);
+    slot_type(t->idle, t->cc, 9);
+    put_bits(t->idle, 108, t->bs_sync ? SYNC_BS_DATA : SYNC_MS_DATA, 48);
+}
+
 void dmr_tx_start(dmr_tx_t *t)
 {
     int i;
     make_lc(t);
+    if (t->idle_fill) idle_burst(t);
     t->phase = t->n_wake > 0 ? DMR_TX_WAKE : t->n_hdr > 0 ? DMR_TX_HDR : DMR_TX_VOICE;
     t->count = 0; t->vburst = 0; t->stop_req = 0;
     t->unit_sym = 0; t->unit_dup = 0; t->unit_live = 0; t->hold = t->pre_syms;
@@ -361,11 +374,13 @@ static float next_sym(dmr_tx_t *t)
             t->unit_live = dmr_tx_next_burst(t, t->burst) != DMR_TX_DONE;
             if (t->stop_req == 1) t->stop_req = 2;
         }
-        else if (t->dup == 1) t->unit_live = 0;          /* other slot: carrier only */
+        else if (t->dup == 1)                            /* other slot: carrier only, or an Idle burst after a live one */
+            t->unit_live = t->idle_fill && t->unit_live && t->phase != DMR_TX_DONE ? 2 : 0;
         t->n_units++;
     }
     if (t->unit_live && i >= DMR_TX_GUARD) {
-        int k = 2 * (i - DMR_TX_GUARD), d = getb(t->burst, k) << 1 | getb(t->burst, k + 1);
+        const uint8_t *bb = t->unit_live == 2 ? t->idle : t->burst;
+        int k = 2 * (i - DMR_TX_GUARD), d = getb(bb, k) << 1 | getb(bb, k + 1);
         static const float lv[4] = { 1.0f, 3.0f, -1.0f, -3.0f };
         v = lv[d];
     }

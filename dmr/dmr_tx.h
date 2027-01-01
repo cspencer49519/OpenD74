@@ -13,7 +13,8 @@
  * burst). dup = 2 sends every burst in two consecutive units, so whatever
  * slot phase a duplex hotspot picks, one copy lands in TS2 (and one in TS1)
  * without the radio ever hearing the downlink. dup = 1 sends one burst per
- * 60 ms (other unit silent), as a simplex/DMO MS does.
+ * 60 ms (other unit bare carrier, or an Idle burst with idle_fill): the TH-D74
+ * cannot key its PA per burst as a DMO MS does.
  *
  * Freestanding C99 (host + C674x).
  */
@@ -40,6 +41,9 @@ typedef struct {
     int      csbko;          /* wake-up CSBK opcode (0 = 0x38 BS_Dwn_Act; 0x3D = preamble, does not wake a hotspot) */
     int      tag;            /* measurement only: nonzero -> wake CSBK bytes 2,3 = tag, bal */
     int      bal;            /* see dmr_tx_wake_sum(): chosen so the burst's mean symbol level is ~0 */
+    int      idle_fill;      /* dup 1: send DMR Idle bursts (our CC, Idle data type) in the other 30 ms unit while the
+                                call is on, instead of bare carrier. For simplex hotspots whose receiver takes that
+                                carrier for a burst and reports a random colour code (openSPOT3, issue #15) */
     float    amp;            /* output units for symbol +3 (DC-equivalent) */
     dmr_tx_voice_cb voice;
     void    *ctx;
@@ -48,9 +52,10 @@ typedef struct {
     uint8_t  lc[9];
     uint8_t  emb[128];       /* embedded LC, column-packed, one bit per byte */
     uint8_t  burst[33];      /* current burst (packed, MSB first) */
+    uint8_t  idle[33];       /* the Idle burst for idle_fill (built by dmr_tx_start) */
     int      unit_sym;       /* symbol index within the current 30 ms unit */
     int      unit_dup;       /* copy index of the current burst */
-    int      unit_live;      /* current unit carries a burst */
+    int      unit_live;      /* current unit carries a burst: 1 = `burst`, 2 = `idle` */
     int      shift_syms;     /* dup 1: silent symbols inserted after the wake-up. A duplex hotspot starts its slot clock a
                                 fixed delay after the wake CSBK that activated it; this places our bursts inside one of its
                                 slots (which one, and how cleanly, depends on that delay: 144 symbols = one slot) */

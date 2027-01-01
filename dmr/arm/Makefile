@@ -139,8 +139,12 @@ DIGI_PATCHES = --bl c010b4b0=digi_rx_hook:c010b518 --bl c010b416=digi_arm:c010ce
 #  table 0xC014FE7C), the text-widget draw call of the msg 0x6000f1 handler, and the group-6 dispatch
 SKIN_PATCHES = --bl c00790c6=skin_post:c007833e --ptr c014fe88=skin_refresh:c0070479 --bl c00733d0=skin_widget:c00744dc \
 	--bl c003957e=skin_dispatch:c007039c --bl c012f006=skin_mlist:c00385c0
+# debug (ENCLOG=1, not for release): log the dial's events and our frames (skin.c enc_*)
+ENC_PATCHES = $(if $(strip $(ENCLOG)),--bl c00c78e6=enc_edge:c0031a40 --bl c00c79f2=enc_flush:c0031a4a \
+	--bl c00c7946=enc_wake:c0031a04 --bl c00c7966=enc_sleep:c0031a2c)
+CFLAGS += $(if $(strip $(ENCLOG)),-DENC_LOG=1)
 image: callerid.elf
-	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(ICON_PATCHES) $(DUAL_PATCHES) $(MMDVM_PATCHES) $(STACK_PATCHES) $(DIGI_PATCHES) $(SKIN_PATCHES) $(LOGO_PATCH)
+	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(ICON_PATCHES) $(DUAL_PATCHES) $(MMDVM_PATCHES) $(STACK_PATCHES) $(DIGI_PATCHES) $(SKIN_PATCHES) $(ENC_PATCHES) $(LOGO_PATCH)
 
 clean:
 	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o digi.o logo.o $(SKIN_OBJ) callerid.elf debugcat.o debugcat.elf

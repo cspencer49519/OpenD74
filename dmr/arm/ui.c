@@ -349,11 +349,11 @@ int sd_tg_lookup(uint32_t id, const char **name);                       /* sdloo
 static urmode_t ur_last;                                               /* what the UR line shows (for TG names) */
 static int ur_last_sel = -1;
 
-static void post_ur(int sel, const urmode_t *m)
+/* the target label of a band's UR ("DMR TG91 TS2", "YSF ALL", ...) into t[40]; 0 = none (stock's UR line stays) */
+static int ur_label(int sel, const urmode_t *m, char *t)
 {
-    char t[40], *p = t, *o;
-    int i, n;
-    ur_last = *m; ur_last_sel = sel;
+    char *p = t;
+    int i;
     /* the talkgroup's name is shown by the received-call display (ds_call), not here: it overlapped other screens */
     if (m->kind == 1) {
         p = put_s(p, "DMR ");
@@ -401,7 +401,16 @@ static void post_ur(int sel, const urmode_t *m)
     } else if (m->kind == 0 && mmdvm_hot && sel == 0 && (BAND_CLASS(sel) == 2 || BAND_CLASS(sel) == 3)) {
         p = put_s(p, "MMDVM HOTSPOT");       /* menu 997: band A is the MMDVM host's D-STAR RF side */
         *p = 0;
-    } else return;
+    } else return 0;
+    return 1;
+}
+
+static void post_ur(int sel, const urmode_t *m)
+{
+    char t[40], *o;
+    int n;
+    ur_last = *m; ur_last_sel = sel;
+    if (!ur_label(sel, m, t)) return;
     o = ur_txt[ur_buf ^= 1];
     for (n = 0; t[n] && n < UR_W; n++) o[n] = t[n];
     for (; n < UR_W; n++) o[n] = ' ';
@@ -490,6 +499,16 @@ static void amp_check(void) { amp_sync(call_live && !call_tag && call_band >= 0 
 struct sk_call_s { uint8_t live, band, kind, hh, mm; char call[12], sub[32], dst[24]; uint32_t secs; } sk_call;
 static void skc_text(char *d, unsigned n, const char *q) { unsigned i; for (i = 0; i + 1 < n && q && q[i]; i++) d[i] = q[i]; d[i] = 0; }
 uint32_t ui_rx_mode(uint32_t band) { return rx_mode(band & 1u); }
+/* for the main screen (skin.c): a band's target label now, and whether a posted text is ours (post_ur's) */
+int ui_ur_label(uint32_t band, char *t)
+{
+    urmode_t m;
+    uint8_t cls = BAND_CLASS(band & 1u);
+    if (cls != 2 && cls != 3) return 0;
+    parse_ur(band & 1u, &m);
+    return ur_label((int)(band & 1u), &m, t);
+}
+int ui_is_ur_txt(const char *t) { return t == ur_txt[0] || t == ur_txt[1]; }
 
 static void call_post(void)
 {

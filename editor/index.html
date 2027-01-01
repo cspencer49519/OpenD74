@@ -390,8 +390,9 @@ async function refresh() {
   S = await api('/api/state');
   $('start').hidden = S.loaded; $('data').hidden = !S.loaded; $('lshow').hidden = !S.loaded; $('save').disabled = $('csv').disabled = !S.loaded;
   $('port').hidden = S.ports.length < 2; $('port').replaceChildren(...S.ports.map(p => new Option(p.replace('/dev/', ''), p)));
-  const nc = S.loaded ? S.changes.length : 0; $('write').disabled = !nc || !S.from_radio; $('write').textContent = nc ? `Write to radio (${nc})` : 'Write to radio';
-  $('write').title = nc && !S.from_radio ? 'Only a codeplug read from the radio can be written.' : '';
+  const nc = S.loaded ? S.changes.length : 0; $('write').disabled = !S.loaded || !S.from_radio; $('write').textContent = nc ? `Write to radio (${nc})` : 'Write to radio';
+  $('write').title = S.loaded && !S.from_radio ? 'Only a codeplug read from the radio can be written. Choose Read radio first.'
+    : S.loaded && !nc ? 'Nothing to write yet: edit something on the tabs first. The button then counts your changes.' : '';
   $('source').textContent = S.loaded ? S.source : '';
   if (S.loaded) {
     options($('fmode'), 'All modes', [...new Set(S.channels.map(c => c.mode))].sort().map(m => [m, m]));
@@ -459,7 +460,8 @@ $('del').onclick = async () => { try { await json('/api/channel', { n: cur.n, fo
 $('undo').onclick = async () => { try { await json('/api/revert', { n: cur.n }); $('dlg').close(); await refresh(); } catch (x) { fail(x); } };
 $('add').onclick = () => openChannel(null);
 $('rows').onclick = e => { const tr = e.target.closest('tr[data-n]'); if (tr) openChannel(S.channels.find(c => c.n === Number(tr.dataset.n))); };
-$('write').onclick = () => { $('wlist').replaceChildren(...S.changes.map(c => el('li', `${c.kind} ${c.label}` + (c.was ? ` (was ${c.was})` : '')))); $('wdlg').showModal(); };
+$('write').onclick = () => { if (!S.changes.length) return say('Nothing to write yet. Edit something on the tabs first; the button then shows how many changes it will write.');
+  $('wlist').replaceChildren(...S.changes.map(c => el('li', `${c.kind} ${c.label}` + (c.was ? ` (was ${c.was})` : '')))); $('wdlg').showModal(); };
 $('wno').onclick = () => $('wdlg').close();
 $('wall').onclick = async () => { $('wdlg').close(); try { await json('/api/revert', {}); await refresh(); } catch (e) { say(e.message); } };
 $('wyes').onclick = async () => { $('wdlg').close(); say(); try { await json('/api/write', { port: $('port').value || null }); watch(); } catch (e) { say(e.message); } };

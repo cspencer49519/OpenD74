@@ -1908,6 +1908,11 @@ int16_t *dmr_process(void *ring, int16_t *src)
 #else
 #define TX_SHIFT_OF(s) TX_SHIFT_SYMS
 #endif
+#ifndef TX_IDLE_FILL
+#define TX_IDLE_FILL 1                    /* DMR Simplex: the 30 ms between our bursts carries DMR Idle bursts (our CC)
+                                             instead of bare carrier, which an openSPOT3 decodes as random colour codes
+                                             (issue #15). The TH-D74 can't key its PA per burst as a DMO MS does */
+#endif
 #ifndef TX_SLOT
 #define TX_SLOT 2                         /* timeslot for the call (default; the UR field can choose, see txcfg) */
 #endif
@@ -3468,6 +3473,7 @@ COLD static void tx_common(int16_t *out, int dv)
         if (tx_on) {
             dtx.dup = TX_DUP; dtx.shift_syms = TX_SHIFT_OF(tx_setting);
             dtx.n_wake = TX_WAKE; dtx.n_hdr = TX_NHDR; dtx.n_term = 2;
+            dtx.idle_fill = TX_IDLE_FILL && (txcfg.mode >> 31);   /* menu 997 DMR Simplex: Idle bursts, not bare carrier */
 #ifdef TX_MEASURE
             dtx.csbko = 0x3D;                 /* preamble CSBK for the whole key-up: hotspot stays idle, logs every burst */
             dtx.n_wake = 1000000;

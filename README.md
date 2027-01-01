@@ -560,7 +560,8 @@ COM port by itself.
 1. Connect the radio with USB, turn it on normally, and choose **Read radio** (about 8 seconds).
 2. Edit on the tabs. Each mode shows only the fields it needs, and the editor refuses anything the radio would not
    understand, such as a name with no room left for its `CC7`.
-3. Choose **Write to radio**. It lists everything that will change and asks first. The radio restarts when it is done.
+3. Choose **Write to radio**. The button counts your edits ("Write to radio (3)"); with no edits there is nothing to
+   write. It lists everything that will change and asks first. The radio restarts when it is done.
 
 | Tab | What you edit |
 |---|---|

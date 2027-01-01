@@ -289,6 +289,42 @@ int main(int argc, char **argv)
         }
         dmr_rx_ms_sync(0);
     }
+    /* 6: DMR Simplex (dup 1, MS syncs) with idle_fill: the call still arrives whole, and the other unit now carries
+       Idle data bursts (data syncs) instead of bare carrier. IDLE_WAV=path writes the idle-fill baseband */
+    {
+        int fill;
+        unsigned syncs[2] = { 0, 0 };
+        for (fill = 0; fill < 2; fill++) {
+            static dmr_tx_t t;
+            static dmr_rx_t rx;
+            int16_t blk[24], *all = NULL;
+            long ns = 0, cap = 48000L * 3;
+            int nblk;
+            rx_frames = rx_match = 0; rx_lc[1] = rx_lc[2] = 0; pi_tx = 0; rx_first = -1;
+            setup(&t, 0);
+            t.dup = 1; t.idle_fill = fill;
+            dmr_tx_start(&t);
+            dmr_rx_init(&rx, on_voice, NULL, NULL);
+            dmr_rx_ms_sync(1);
+            rx.lc_cb = on_lc; rx.cc_want = 1;
+            if (fill && getenv("IDLE_WAV")) all = malloc((size_t)cap * 2);
+            for (nblk = 0; nblk < 2 * 2000 * 3; nblk++) {
+                if (nblk == 2 * 2000 * 2) dmr_tx_stop(&t);
+                dmr_tx_render(&t, blk, 24);
+                if (all && ns + 24 <= cap) { memcpy(all + ns, blk, 48); ns += 24; }
+                for (i = 0; i < 24; i++) blk[i] = (int16_t)(blk[i] - 2800);
+                dmr_rx_process(&rx, blk, 24);
+            }
+            syncs[fill] = rx.n_sync_data;
+            printf("DMR Simplex, idle fill %s: %u bursts, %u units, data syncs %u, voice frames %ld (%ld match), LC hdr %d term %d, colour code %d\n",
+                   fill ? "on " : "off", t.n_bursts, t.n_units, rx.n_sync_data, rx_frames, rx_match, rx_lc[1], rx_lc[2], rx.cc_rx);
+            if (!rx_frames || rx_match < (long)t.n_vframes || !rx_lc[1] || !rx_lc[2] || rx.cc_rx != 1) bad++;
+            if (all) { wav_write(getenv("IDLE_WAV"), all, ns); free(all); }
+        }
+        /* with fill, an Idle burst follows each live burst but the last terminator: ~ one data sync per 60 ms more */
+        if (syncs[1] < syncs[0] + 30) bad++;
+        dmr_rx_ms_sync(0);
+    }
     printf(bad ? "FAIL\n" : "PASS\n");
     return bad != 0;
 }

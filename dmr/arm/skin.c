@@ -664,6 +664,9 @@ static void menu_build(sk_menu_t *o)
     o->nrow = (uint8_t)n; o->total = (uint16_t)n;
 }
 
+int ui_ur_label(uint32_t band, char *t);   /* ui.c: the band's target label ("DMR TG91 TS2"), t[40]; 0 = none */
+int ui_is_ur_txt(const char *t);             /* ui.c: t is its posted target label */
+
 void skin_widget(uint8_t *w, const uint8_t *rg)
 {
     const char *t = *(const char *const *)(w + 20);
@@ -676,6 +679,10 @@ void skin_widget(uint8_t *w, const uint8_t *rg)
     l->t[i] = 0;
     if (DISP_MODE != 0) { if (t) menu_widget(w, t); return; }
     if (type >= 14 || row >= 2 || !t) return;
+    if (ui_is_ur_txt(t)) return;             /* ui.c's target label over the stock name line ("YSF ALL" after the
+                                                memory name): that is for the stock screen; ours keeps the name and
+                                                shows the label in the footer (gather), or each channel change
+                                                flashed the name first */
     if (!len) for (len = 0; t[len] && len < SKW_COLS; len++) ;
     for (i = 0; i < len && col + i < SKW_COLS; i++) skin_wtxt[type][row][col + i] = t[i] ? t[i] : ' ';
     /* a post from column 0 is the whole line: cut the tail of a longer earlier text ("Ch 2" after
@@ -763,6 +770,7 @@ static void add_pill(sk_band_t *b, const char *t, uint16_t bg, uint16_t fg)
 
 /* ---- from ui.c ---- */
 uint32_t ui_rx_mode(uint32_t band);   /* 1 DMR 2 YSF 3 NXDN 4 M17 5 D-STAR 6 FM 7 P25 */
+
 static const char *const kind_txt[] = { "DMR", "YSF", "NXDN", "M17", "P25", "PAGE" };
 
 static const char *mode_txt(uint32_t b, int *digital)
@@ -908,12 +916,14 @@ static void gather(sk_state_t *s)
     } else if (BAND_CLASS(sel) == 2 || BAND_CLASS(sel) == 3) {
         /* D-STAR routing as stock shows it: UR (widget idx 5) and RPT (idx 6) of the active side */
         const char *ur = skin_wtxt[sel ? 12 : 8][0], *rp = skin_wtxt[sel ? 13 : 9][0];
-        char *p = s->foot;
+        char *p = s->foot, lb[40];
         int i;
         while (*ur == ' ') ur++;
         while (*rp == ' ') rp++;
-        if (*ur) { p = put_s(p, "UR "); for (i = 0; ur[i] && i < 8; i++) *p++ = ur[i]; *p = 0; }
-        if (*rp) { if (*ur) p = put_s(p, "    "); p = put_s(p, "RPT "); for (i = 0; rp[i] && i < 9; i++) *p++ = rp[i]; *p = 0; }
+        if (ui_ur_label(sel, lb)) { for (i = 0; lb[i] && i < 20; i++) *p++ = lb[i]; *p = 0; }   /* our mode's target
+                                                  ("YSF ALL") for the UR it is made from */
+        else if (*ur) { p = put_s(p, "UR "); for (i = 0; ur[i] && i < 8; i++) *p++ = ur[i]; *p = 0; }
+        if (*rp) { if (p != s->foot) p = put_s(p, "    "); p = put_s(p, "RPT "); for (i = 0; rp[i] && i < 9; i++) *p++ = rp[i]; *p = 0; }
     }
 }
 
@@ -959,7 +969,14 @@ static void flush_stock(void)
     lcd_ours = 0; fb_dirty = 0;
 }
 
+#ifdef ENC_LOG
+static void enc_mark(int kind);
+static void frame_body(void);
+static void frame(void) { enc_mark(5); frame_body(); enc_mark(6); }
+static void frame_body(void)
+#else
 static void frame(void)
+#endif
 {
     uint16_t *nb = buf[cur], *ob = buf[cur ^ 1];
     const uint32_t *a, *b;
@@ -1165,3 +1182,50 @@ void skin_dstar(int band, int ev, const volatile uint8_t *pl)
 
 /* any task: ask the display task for a frame (state changed) */
 void skin_poke(void) { if (skin_on) DISP_REFRESH(); }
+
+#ifdef ENC_LOG
+/* debug (make ENCLOG=1): the dial's events in its task (Km, 0x16) and our frames, with the time, for the channel
+   skips. Stock: the phase A edge interrupt posts 0xc02b02 {+12 A level}; Km reads phase B then (c00319c0), counts
+   0xC235E304 up (B != A) or down, arms the next A edge; timer 0x1b posts the count (c0031a4a) */
+#define ENC_STOCK   ((void (*)(uint8_t *))0xc0031a41u)
+#define ENC_FLUSH   ((void (*)(uint8_t *))0xc0031a4bu)
+#define ENC_WAKE    ((void (*)(void))0xc0031a05u)
+#define ENC_SLEEP   ((void (*)(void))0xc0031a2du)
+#define PIN_IN      ((int (*)(int))0xc00679b3u)
+#define ENC_CNT     (*(volatile uint8_t *)0xC235E304u)
+/* kind: 1 A edge, 2 count posted, 3 wake, 4 sleep, 5 frame start, 6 frame end */
+struct enc_rec { uint32_t t; uint8_t kind, a0, a, b, c0, c1, task, busy; } enc_log[256];
+volatile uint32_t enc_n;
+static volatile uint8_t enc_busy;
+static struct enc_rec *enc_rec(int kind)
+{
+    struct enc_rec *r = &enc_log[enc_n++ & 255u];
+    r->t = TICK; r->kind = (uint8_t)kind; r->task = (uint8_t)TASK_ID(); r->busy = enc_busy;
+    r->a0 = r->a = r->b = 0; r->c0 = r->c1 = ENC_CNT;
+    return r;
+}
+static void enc_mark(int kind)   /* a frame: the channel of the band on top (a0 low, a high byte) */
+{
+    struct enc_rec *r;
+    uint16_t ch = MEM_CH(DISP_SEL & 1u);
+    enc_busy = kind == 5;
+    r = enc_rec(kind);
+    r->a0 = (uint8_t)ch; r->a = (uint8_t)(ch >> 8);
+}
+void enc_edge(uint8_t *msg)
+{
+    struct enc_rec *r = enc_rec(1);
+    r->a0 = msg[12]; r->a = (uint8_t)PIN_IN(0x26); r->b = (uint8_t)PIN_IN(0x25);
+    ENC_STOCK(msg);
+    r->c1 = ENC_CNT;
+}
+void enc_flush(uint8_t *msg)
+{
+    struct enc_rec *r = enc_rec(2);
+    uint16_t ch = MEM_CH(DISP_SEL & 1u);
+    ENC_FLUSH(msg); r->c1 = ENC_CNT;
+    r->a0 = (uint8_t)ch; r->a = (uint8_t)(ch >> 8);
+}
+void enc_wake(void) { struct enc_rec *r = enc_rec(3); ENC_WAKE(); r->c1 = ENC_CNT; }
+void enc_sleep(void) { struct enc_rec *r = enc_rec(4); ENC_SLEEP(); r->c1 = ENC_CNT; }
+#endif
