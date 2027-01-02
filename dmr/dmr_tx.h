@@ -25,7 +25,7 @@
 #define DMR_TX_UNIT_SYMS 144
 #define DMR_TX_GUARD     12
 
-enum { DMR_TX_IDLE = 0, DMR_TX_WAKE, DMR_TX_HDR, DMR_TX_VOICE, DMR_TX_TERM, DMR_TX_DONE };
+enum { DMR_TX_IDLE = 0, DMR_TX_WAKE, DMR_TX_HDR, DMR_TX_VOICE, DMR_TX_TERM, DMR_TX_DONE, DMR_TX_TAIL };
 
 /* fills d[49] (mbelib ambe_d bit order, one bit per char) with the next 20 ms frame */
 typedef void (*dmr_tx_voice_cb)(void *ctx, char d[49]);
@@ -39,6 +39,12 @@ typedef struct {
     int      n_wake, n_hdr, n_term;
     int      bs_sync;        /* test only: BS-sourced syncs instead of MS */
     int      csbko;          /* wake-up CSBK opcode (0 = 0x38 BS_Dwn_Act; 0x3D = preamble, does not wake a hotspot) */
+    const uint8_t *pdu;      /* nonzero: the wake-up phase sends these 10 CSBK octets instead (DMR Tier III: a C_RAND
+                                or C_ACKU to the TSCC, t3.c) */
+    int      csbk_only;      /* 1: the transmission is the wake-up phase alone (n_wake CSBKs), then DONE */
+    const uint8_t *tail;     /* nonzero: n_tail CSBKs of these 10 octets after the terminators, in the call's slot
+                                (DMR Tier III: a private call's caller ends it with P_MAINT DISCON) */
+    int      n_tail;
     int      tag;            /* measurement only: nonzero -> wake CSBK bytes 2,3 = tag, bal */
     int      bal;            /* see dmr_tx_wake_sum(): chosen so the burst's mean symbol level is ~0 */
     int      idle_fill;      /* dup 1: send DMR Idle bursts (our CC, Idle data type) in the other 30 ms unit while the

@@ -52,6 +52,7 @@ static unsigned dbg_toggles, dbg_jumps; static float dbg_maxratio = 1.0f, dbg_la
 #include "../m17_rx.h"
 #include "../m17_tx.h"
 #include "../p25_rx.h"
+#include "../t3.h"
 #ifndef NO_M17
 #include "../codec2/c2s.h"
 #endif
@@ -388,6 +389,20 @@ COLD SMALL static void sync_select(int simplex)
     if (want != ms) dmr_rx_ms_sync(ms = want);
 }
 
+/* DMR Tier III (t3.c): a band whose channel is marked Tier III (RXCFG mode bit 5) decodes the TSCC's CSBKs on TS1
+   and runs the MS state machine; t3_tick (every block) keeps it going. Debug ring t3_log (peek by symbol): the last
+   64 good downlink CSBKs {ms, band | lcn << 4, 12 octets incl. CRC}, t3_log_n counts them */
+static int t3_want[2], t3_on[2], t3_priv[2];      /* t3_priv: the channel's target is an ID (private call) */
+static uint32_t t3_tg[2];
+t3_ms_t t3m[2] DDRBSS;
+typedef struct { uint32_t ms; uint8_t where, pad[3]; uint8_t b[12]; } t3_rec_t;
+t3_rec_t t3_log[64] DDRBSS;
+volatile uint32_t t3_log_n DDRBSS;
+COLD static uint32_t now_ms(void);
+COLD static int ts_of(int band, uint32_t t);
+COLD static void on_csbk(void *ctx, int dt, const uint8_t b[12]);
+COLD static void t3_heard(uint32_t ms);
+
 #ifdef HOST
 extern uint32_t sim_txcfg[8];
 #endif
@@ -402,11 +417,15 @@ COLD SMALL static void rxmode_read(void)
     *l1dibar = RXCFG_ADDR - 64u; *l1diwc = 20;     /* and the TX target block before it (menu 997 in its mode word) */
     for (w = 0; w < 10000 && *l1diwc; w++) ;
     sync_select(m[-16] == 0x54524D44u && m[-15] >> 31);
-    for (b = 0; b < 2; b++) {                 /* [1], [2]: band mode (bits 0-5) | DMR filter timeslot << 6 (0: both)
-                                                 | filter TG << 8 (0: all calls) */
-        nm[b] = m[0] == RXCFG_MAGIC && (m[1 + b] & 0x3Fu) < RXM_N ? (uint8_t)(m[1 + b] & 0x3Fu) : RXM_AUTO;
+    for (b = 0; b < 2; b++) {                 /* [1], [2]: band mode (bits 0-4) | Tier III (bit 5) | DMR filter timeslot << 6
+                                                 (0: both) | filter TG << 8 (0: all calls; Tier III: the channel's TG) */
+        nm[b] = m[0] == RXCFG_MAGIC && (m[1 + b] & 0x1Fu) < RXM_N ? (uint8_t)(m[1 + b] & 0x1Fu) : RXM_AUTO;
         rx_tg[b] = m[0] == RXCFG_MAGIC ? m[1 + b] >> 8 : 0;
         rx_ts[b] = m[0] == RXCFG_MAGIC ? (int)(m[1 + b] >> 6 & 3u) : 0;
+        t3_want[b] = m[0] == RXCFG_MAGIC && (m[1 + b] & 0x20u) && nm[b] == RXM_DMR;
+        if (t3_want[b]) {                                                     /* TS1 is the TSCC; the site grants */
+            t3_tg[b] = rx_tg[b]; t3_priv[b] = (int)(m[1 + b] >> 6 & 1u); rx_tg[b] = 0; rx_ts[b] = 2;
+        }
     }
     {   /* [3]: DMR colour code per band (0xCC01 << 16 | B << 8 | A); older ARM firmware: none, any is received */
         uint32_t c = m[0] == RXCFG_MAGIC ? m[3] : 0;
@@ -426,6 +445,10 @@ COLD SMALL static void rxmode_read(void)
         agc_on = getenv("SIM_AGC") && atoi(getenv("SIM_AGC"));
         if (agc_on) agc_level(atoi(getenv("SIM_AGC")) - 1);  /* SIM_AGC 1 Low, 2 Normal, 3 High */
         nm[0] = (uint8_t)(a >= 0 && a < RXM_N ? a : 0); nm[1] = (uint8_t)(c >= 0 && c < RXM_N ? c : 0);
+        for (b = 0; b < 2; b++) {
+            t3_want[b] = getenv("SIM_T3") && nm[b] == RXM_DMR;
+            if (t3_want[b]) { t3_tg[b] = (uint32_t)atoi(getenv("SIM_T3")); rx_tg[b] = 0; rx_ts[b] = 2; }
+        }
     }
 #endif
     for (b = 0; b < 2; b++)
@@ -633,11 +656,15 @@ COLD static void crc_pump(void)
 
 /* end of block: per-component totals (COLD: keeps the L2 hot path small) */
 COLD static void stack_scan_step(void);
+COLD static void t3_tick(void);
+COLD static void t3_tx_tick(void);
 COLD static void cp_account(void)
 {
     int j;
     for (j = 0; j < NCP; j++) { cp_sum[j] += cp_blk[j]; if (cp_blk[j] > cp_max[j]) cp_max[j] = cp_blk[j]; cp_blk[j] = 0; }
     walk_tick();                                     /* every block (here: keeps the call out of the L2 hot path) */
+    t3_tick();
+    t3_tx_tick();
     stack_scan_step();
     crc_pump();
     hs_tick();
@@ -952,6 +979,9 @@ COLD static int tg_pass(int band, uint32_t t)        /* 1: a burst at t may play
 {
     slot_lc_t *r;
     if (!ts_pass(band, t)) return 0;
+    if (t3_on[band & 1]) return t3m[band & 1].state == T3_PAYLOAD;   /* Tier III: only a call the MS follows (its TG,
+                                                                  an all-call, a call to or from it); TS2 carries the
+                                                                  site's other calls too */
     if (!rx_tg[band]) return 1;
     if (!(r = slot_lc_find(band, t))) return 0;
     r->t = t; r->blk = blocks ? blocks : 1;          /* the call goes on: keep its LC */
@@ -962,7 +992,10 @@ COLD static void on_event(void *ctx, int kind, uint32_t t, float a, float g, flo
 {
     int band = (int)(intptr_t)ctx;
     (void)a; (void)g;
-    if (kind == DMR_EV_VOICE_BURST) { burst_ok[band] = err < BURST_OK_ERR; vb_t[band] = t; vb_new[band] = 1; }
+    if (kind == DMR_EV_VOICE_BURST) {
+        burst_ok[band] = err < BURST_OK_ERR; vb_t[band] = t; vb_new[band] = 1;
+        if (t3_on[band & 1] && ts_of(band, t) == 2) t3_ms_voice(&t3m[band & 1], now_ms());
+    }
 }
 
 COLD static void on_lc(void *ctx, int dt, int flco, int fid, uint32_t dst, uint32_t src)
@@ -972,6 +1005,8 @@ COLD static void on_lc(void *ctx, int dt, int flco, int fid, uint32_t dst, uint3
     if (getenv("SIM_LC")) fprintf(stderr, "LC blk %u band %d dt %d flco %d src %u dst %u t %u%s\n", blocks, band, dt, flco,
                                   src, dst, rxs[band & 1]->lc_ts, slot_other(band, rxs[band & 1]->lc_ts) ? " (other slot)" : "");
 #endif
+    if (t3_on[band] && ts_of(band, rxs[band & 1]->lc_ts) == 2) t3_ms_lc(&t3m[band], dt, flco, dst, src, now_ms());
+    if (t3_on[band] && t3m[band].state != T3_PAYLOAD) return;          /* Tier III: not a call we follow: not shown */
     slot_lc_put(band, rxs[band & 1]->lc_ts, flco, dst);
     if (slot_other(band, rxs[band & 1]->lc_ts)) return;
     if (rx_tg[band] && (flco != 0 || dst != rx_tg[band])) return;     /* another TG: neither played nor shown */
@@ -992,6 +1027,24 @@ COLD static void on_lc(void *ctx, int dt, int flco, int fid, uint32_t dst, uint3
     }
     ann_last_block = blocks;
     lc_block[band] = blocks;
+}
+
+/* a good CSBK on a Tier III band: its slot from the CACH (TS1 = the TSCC, lcn 0; TS2 = the payload channel, lcn 1) */
+COLD static void on_csbk(void *ctx, int dt, const uint8_t b[12])
+{
+    int band = (int)(intptr_t)ctx & 1, ts = ts_of(band, rxs[band]->lc_ts), i;
+    uint32_t ms = now_ms();
+    t3_rec_t *r = &t3_log[t3_log_n & 63u];
+    (void)dt;
+    r->ms = ms; r->where = (uint8_t)(band | ts << 4);
+    for (i = 0; i < 12; i++) r->b[i] = b[i];
+    t3_log_n++;
+#ifdef HOST
+    if (getenv("SIM_LC")) fprintf(stderr, "CSBK blk %u band %d ts %d op %d\n", blocks, band, ts, b[0] & 0x3F);
+#endif
+    t3_heard(ms);
+    if (!t3_on[band] || !ts) return;                 /* slot unknown: no CACH yet */
+    t3_ms_rx(&t3m[band], b, ts - 1, ms);
 }
 
 #ifndef HOST
@@ -1928,6 +1981,75 @@ typedef struct { uint32_t magic, mode, dst, src, seq; char call[12]; } txcfg_t; 
                                           /* mode: kind | flco << 8 | slot << 16 | cc << 24; kind 0 D-STAR, 1 DMR,
                                              2 YSF (dst = DG-ID); call = MY callsign (8, space padded) */
 static txcfg_t txcfg;
+
+/* Tier III: switch the MS on / off with the channel, keep its ID and TG current, run its timers. Receive only so
+   far: nothing is sent (t3_ms_poll is not called) */
+COLD static int txcfg_read(void);
+#ifndef HOST
+COLD static int mb_send(uint8_t cmd, const uint8_t *payload, int len);
+#endif
+/* the status the ARM shows after a Tier III channel's label (ui.c t3_msg): sent on a change, class 0 cmd 0x68 */
+static uint8_t t3_st_sent[2] DDRBSS;
+COLD static void t3_status(int b, uint32_t ms)
+{
+    const t3_ms_t *m = &t3m[b];
+    uint8_t st, p[2];
+    if (!t3_on[b]) st = 0;
+    else if (!m->have_aloha || ms - m->aloha_ms > 3000u) st = 1;
+    else if (m->state == T3_PAYLOAD) st = 4;
+    else if (m->reg) st = 3;
+    else if (m->cur == T3_DO_NONE && (m->result == T3_RES_FAIL || m->result == T3_RES_NOANSWER)) st = 5;
+    else st = 2;
+    if (st == t3_st_sent[b] && (st || !t3_want[b])) return;
+    p[0] = (uint8_t)b; p[1] = st;
+#ifndef HOST
+    if (mb_send(0x68, p, 2)) t3_st_sent[b] = st;
+#else
+    t3_st_sent[b] = st;
+#endif
+}
+/* write DSP data back from L1D to memory, so the ARM (display, debug peeks) sees it */
+COLD static void l1d_wb(const volatile void *p, uint32_t bytes)
+{
+#ifndef HOST
+    volatile uint32_t *l1dwbar = (volatile uint32_t *)0x01844040u, *l1dwwc = (volatile uint32_t *)0x01844044u;
+    int w;
+    *l1dwbar = (uint32_t)(uintptr_t)p; *l1dwwc = (bytes + 3u) / 4u;
+    for (w = 0; w < 10000 && *l1dwwc; w++) ;
+#else
+    (void)p; (void)bytes;
+#endif
+}
+static uint32_t t3_blk DDRBSS;
+COLD static void t3_wb_more(void);
+COLD SMALL static void t3_tick(void)
+{
+    int b;
+    uint32_t ms = now_ms();
+    if (!t3_want[0] && !t3_want[1] && !t3_on[0] && !t3_on[1] && !t3_st_sent[0] && !t3_st_sent[1]) return;
+    t3_blk++;
+    if (t3_blk % 2000u == 1u) txcfg_read();        /* our DMR ID (TXCFG is otherwise read only at key-up) */
+    if (t3_blk % 200u == 0u) { l1d_wb(t3m, sizeof t3m); l1d_wb(t3_log, sizeof t3_log); l1d_wb(&t3_log_n, 4); t3_wb_more(); }
+    for (b = 0; b < 2; b++) {
+        /* our ID: TXCFG's source (menu 993, or the Tier III channel's own "ID..." word) when TXCFG is this band's
+           channel; a band that is not the PTT band keeps the ID it has */
+        uint32_t id = txcfg.src & 0xFFFFFFu;
+        if (t3_on[b] && !(txcfg.dst == t3_tg[b] && (((txcfg.mode >> 8) & 0xFF) == 3) == t3_priv[b])) id = t3m[b].id;
+        if (t3_want[b] && (!t3_on[b] || t3m[b].id != id)) {
+            t3_ms_init(&t3m[b], id, t3_tg[b], read_tsc());
+            rxs[b]->csbk_cb = on_csbk;
+            t3_on[b] = 1;
+        } else if (!t3_want[b] && t3_on[b]) {
+            rxs[b]->csbk_cb = 0;
+            t3_on[b] = 0;
+        }
+        if (t3_on[b]) {
+            t3_ms_set_target(&t3m[b], t3_tg[b], t3_priv[b], ms);
+            t3_ms_tick(&t3m[b], ms);
+        }
+        if (t3_blk % 200u == 100u) t3_status(b, ms);
+    }
+}
 COLD static int txcfg_read(void)
 {
 #ifndef HOST
@@ -2112,12 +2234,14 @@ static const int wk_tab[4] = { 40, 8, 40, 16 };
 #define WALK_KEY_MS  1500                 /* re-key not seen by then: give up */
 #define WALK_ADDR    0x80001FF0u          /* ARM status: magic, rel | dv_sub << 8 | ptt << 16 | sm1 << 24, ... */
 #define WALK_MAGIC   0x4B4C4157u
-enum { W_OFF, W_WAKE, W_DROP, W_LISTEN, W_PERMIT, W_KEY, W_REWAKE, W_FAIL, W_TALK };
+enum { W_OFF, W_WAKE, W_DROP, W_LISTEN, W_PERMIT, W_KEY, W_REWAKE, W_FAIL, W_TALK,
+       W_T3AUTO, W_T3REQ, W_T3WAIT, W_T3REKEY };     /* Tier III (t3_tx_tick): an unprompted burst; PTT's request burst,
+                                                        then waiting for the grant with PTT held; a re-key to resend */
 #ifndef WALK_BEEP_MS
 #define WALK_BEEP_MS 200                  /* talk-permit beep (request -> amp on ~30 ms -> 50 ms tone) before the
                                              re-key: TX on cancels it */
 #endif
-enum { WOP_POLL, WOP_DROP, WOP_KEY, WOP_PERMIT, WOP_FAIL, WOP_KICK, WOP_TALK };
+enum { WOP_POLL, WOP_DROP, WOP_KEY, WOP_PERMIT, WOP_FAIL, WOP_KICK, WOP_TALK, WOP_T3KEY, WOP_T3DROP };
 static int walk_st DDRBSS, walk_try DDRBSS, walk_b DDRBSS;
 static uint32_t walk_t0 DDRBSS, walk_req DDRBSS, walk_n[7] DDRBSS;
 
@@ -2135,9 +2259,102 @@ COLD static void tx_phase(uint32_t ref, uint32_t now)
     dtx.n_wake = 0;
     tx_al_pre = (uint32_t)dtx.pre_syms;
 }
+#if WALK
+/* Tier III key-ups (t3.c; ARM walk.c ops 7 / 8). The band of a DMR group call key-up to a Tier III channel's TG */
+static int t3_txb DDRBSS, t3_auto DDRBSS, t3_pdu_kind DDRBSS;   /* t3_auto: 1 = key asked of the ARM, 2 = on air */
+static uint8_t t3_pdu[10] DDRBSS;
+static uint32_t t3_req_ms DDRBSS, t3_wait_ms DDRBSS;
+uint32_t t3_tx_n[8] DDRBSS;                     /* debug: auto keys asked, auto sent, auto missed, PTT requests sent,
+                                                   grants -> talk, hang talk, denied, failed */
+/* turnaround: the ARM's drop request goes t3_tune[0] ms before the burst's end (0 = T3_DROP_LEAD), so the radio is
+   back on receive for the site's answer (C_ACKD 6 slots = 180 ms after our slot's start). t3_tune is written by the
+   debug port (ZW) and re-read every second; t3_tm: the last 8 key-ups {render start, burst end, first drop request,
+   TX end, first CSBK after, lead} in ms */
+#ifndef T3_DROP_LEAD
+#define T3_DROP_LEAD 1000                 /* ms before the burst's end: at once (the release is held until it is out) */
+#endif
+/* the stock key-up cannot end before its D-STAR header is out (~233 ms after our render starts, measured
+   2027-01-01): the CSBK goes in the last TSCC slot ending by then, so the radio unkeys right after it */
+#ifndef T3_BURST_END
+#define T3_BURST_END 200
+#endif
+volatile int32_t t3_tune[16] DDRBSS __attribute__((aligned(64)));   /* one whole L1D line: it is invalidated */
+uint32_t t3_tm[8][6] DDRBSS;
+static uint32_t t3_tmi DDRBSS, t3_end_ms DDRBSS, t3_drop_ms DDRBSS;
+static int t3_wait_rx DDRBSS;
+COLD static int32_t t3_lead(void) { return t3_tune[0] ? t3_tune[0] : T3_DROP_LEAD; }
+COLD static void t3_mark(uint32_t ms)              /* a CSBK key-up renders from now: its burst ends after pre + 144 symbols */
+{
+    uint32_t *r = t3_tm[++t3_tmi & 7u];
+    int32_t end = t3_tune[1] ? t3_tune[1] : T3_BURST_END;
+    if (dtx.pdu)                                     /* later frames: as close to the stock's earliest TX end as fits */
+        while ((int32_t)((dtx.pre_syms + 288 + DMR_TX_UNIT_SYMS) * 5 / 24) <= end) dtx.pre_syms += 288;
+    t3_end_ms = ms + (uint32_t)(dtx.pre_syms + DMR_TX_UNIT_SYMS) * 5u / 24u;
+    t3_drop_ms = 0;
+    r[0] = ms; r[1] = t3_end_ms; r[2] = r[3] = r[4] = 0; r[5] = (uint32_t)t3_lead();
+}
+COLD static int t3_band_tx(void)
+{
+    int b;
+    uint32_t flco = (txcfg.mode >> 8) & 0xFF;
+    if ((txcfg.mode & 0xFF) != 1 || (flco != 0 && flco != 3)) return -1;
+    for (b = 0; b < 2; b++) if (t3_on[b] && t3_tg[b] == txcfg.dst && t3_priv[b] == (flco == 3)) return b;
+    return -1;
+}
+/* a private call's caller ends it with P_MAINT DISCON (N_Maint = 4) after the terminators: the site frees the channel
+   at once, for the reply (BrandMeister's parrot answers ~1 s after the call, and waits at most 2 s for the channel) */
+static uint8_t t3_maint_pdu[10] DDRBSS;
+COLD static void t3_call_tail(int b)
+{
+    if (!t3_priv[b]) return;
+    t3_maint(t3_maint_pdu, 0, T3_TSI, t3m[b].id);
+    dtx.tail = t3_maint_pdu; dtx.n_tail = 4;
+}
+COLD static int walk_user_holds(void);
+/* a key-up on a Tier III channel: returns 1 when it set up dtx (no walk, no wake-up) */
+COLD SMALL static int t3_keyup(uint32_t now, uint32_t ms)
+{
+    int b = t3_band_tx(), r;
+    if (b < 0) return 0;
+    dtx.n_wake = 0; dtx.pdu = 0; dtx.csbk_only = 0; dtx.tail = 0; dtx.n_tail = 0;
+    t3_txb = b; tx_al_mode = 6;
+    if (t3m[b].id) dtx.src = t3m[b].id;                      /* the registered ID (the channel's own, or menu 993) */
+    if (walk_st == W_KEY) {                                  /* the grant came: our call on TS2 */
+        tx_slot = 2; tx_phase(dl_ts2_tsc[b], now); walk_st = W_TALK; t3_tx_n[4]++; t3_call_tail(b);
+        return 1;
+    }
+    if (t3_auto == 1 && walk_user_holds()) t3_auto = 0;     /* the user pressed PTT first: their key-up (the pending
+                                                                burst goes out in it, then the call request) */
+    if (t3_auto == 1) {                                      /* the burst we asked the ARM to key for */
+        tx_slot = t3_pdu_kind == T3_TX_PAYLOAD ? 2 : 1; tx_phase(dl_ts2_tsc[b], now);
+        dtx.pdu = t3_pdu; dtx.n_wake = 1; dtx.csbk_only = 1; dtx.n_term = 0;
+        t3_auto = 2; walk_st = W_T3AUTO; t3_mark(ms);
+        return 1;
+    }
+    if (walk_st != W_T3REKEY) {                              /* the user's PTT */
+        r = t3_ms_ptt(&t3m[b], ms);
+        if (r != T3_PTT_WAIT && t3_pdu_kind) { t3_ms_unsent(&t3m[b], ms); t3_pdu_kind = 0; }   /* a pending burst: later */
+        if (r == T3_PTT_TALK) { tx_slot = 2; tx_phase(dl_ts2_tsc[b], now); walk_st = W_TALK; t3_tx_n[5]++; t3_call_tail(b); return 1; }
+        if (r == T3_PTT_DENY) { dtx.csbk_only = 1; dtx.n_term = 0; walk_st = W_FAIL; t3_tx_n[6]++; return 1; }
+        t3_wait_ms = ms;
+    }
+    /* send what the MS wants now (the call request, or a registration first), or nothing and wait */
+    if (!t3_pdu_kind) t3_pdu_kind = t3_ms_poll(&t3m[b], ms, t3_pdu);
+    if (t3_pdu_kind) {
+        tx_slot = t3_pdu_kind == T3_TX_PAYLOAD ? 2 : 1; tx_phase(dl_ts2_tsc[b], now);
+        dtx.pdu = t3_pdu; dtx.n_wake = 1; t3_tx_n[3]++;
+    }
+    t3_mark(ms);
+    dtx.csbk_only = 1; dtx.n_term = 0; walk_st = W_T3REQ;   /* no terminators if cut short */
+    return 1;
+}
+#endif
 COLD SMALL static void tx_align(void)
 {
     uint32_t now = read_tsc(), ms = now_ms();
+#if WALK
+    if (t3_keyup(now, ms)) { tx_al_blk = ms; own_ok = 0; return; }
+#endif
     int b = (dl_ok[1] && (!dl_ok[0] || (int32_t)(dl_last_ms[1] - dl_last_ms[0]) > 0)) ? 1 : 0;
     uint32_t age = ms - dl_last_ms[b];
     int heard_since_own = own_ok && dl_ok[b] && (int32_t)(dl_last_ms[b] - own_end_ms) > 0;
@@ -2229,17 +2446,28 @@ COLD static int walk_released(void)
 {
     return walk_arm[0] == WALK_MAGIC && (walk_arm[1] & 0xFFu);
 }
+/* the user holds the PTT button now (fresh read of the ARM's status) */
+COLD static int walk_user_holds(void)
+{
+    walk_read();
+    return walk_arm[0] == WALK_MAGIC && !(walk_arm[1] & 0xFFu);
+}
 /* every block (from cp_account); no jump tables: they would land in the (full) L2 rodata */
 COLD __attribute__((optimize("Os", "no-jump-tables"))) static void walk_tick(void)
 {
     uint32_t ms;
-    if (walk_st == W_OFF || walk_st == W_WAKE) return;
+    if (walk_st == W_OFF || walk_st == W_WAKE || walk_st >= W_T3AUTO) return;
     ms = now_ms();
     if (read_tsc() - tx_last_tsc < TX_GAP_CYC) {                 /* transmitting */
         /* wake-up sent (flagged by tx_common): ask the ARM to drop to receive. Sent from here, not from the TX
            callback (the mailbox is not used from there) */
         if (walk_st == W_DROP && !tx_rel && ms - walk_req >= WALK_REQ_MS) { walk_req = ms; walk_send(WOP_DROP); }
         if (walk_st == W_TALK && !tx_rel && ms - walk_req >= 50u) { walk_req = ms; walk_send(WOP_TALK); }
+        if (walk_st == W_FAIL && ms - walk_req >= WALK_REQ_MS) {          /* refused while keyed (Tier III): the ARM
+                                                                             releases and gives the deny beep */
+            walk_req = ms;
+            if (walk_send(WOP_FAIL)) walk_st = W_OFF;
+        }
         return;
     }
     if (walk_st == W_TALK) { walk_st = W_OFF; return; }          /* our call has ended */
@@ -2268,8 +2496,106 @@ COLD __attribute__((optimize("Os", "no-jump-tables"))) static void walk_tick(voi
         if (walk_send(WOP_FAIL)) walk_st = W_OFF;
     }
 }
+/* Tier III transmissions, every block (from cp_account, after walk_tick) */
+COLD __attribute__((optimize("Os", "no-jump-tables"))) static void t3_tx_tick(void)
+{
+    uint32_t ms;
+    int txing, b;
+    if (!t3_on[0] && !t3_on[1] && walk_st < W_T3AUTO && !t3_auto) return;
+    ms = now_ms();
+    txing = read_tsc() - tx_last_tsc < TX_GAP_CYC;
+    if (walk_st == W_T3AUTO || walk_st == W_T3REQ) {
+        uint32_t *r = t3_tm[t3_tmi & 7u];
+        if (txing) {
+            /* drop t3_lead ms before the burst's end (the ARM and the stock TX end take that long), or once done */
+            if (!tx_cur_finished() && (int32_t)(ms - t3_end_ms) < -t3_lead()) return;
+            if (dtx.pdu && (tx_cur_finished() || (int32_t)(ms - t3_end_ms) >= 0)) {   /* the burst is out */
+                t3_ms_sent(&t3m[t3_txb & 1], ms);
+                dtx.pdu = 0; t3_pdu_kind = 0;
+                if (walk_st == W_T3AUTO) t3_tx_n[1]++;
+            }
+            if (ms - walk_req >= WALK_REQ_MS) {
+                walk_req = ms;
+                if (!r[2]) r[2] = ms;
+                if (walk_st == W_T3AUTO && !dtx.pdu && walk_user_holds()) {
+                    /* the user pressed PTT during our burst: it is their key-up now, as a PTT request */
+                    int rr = t3_ms_ptt(&t3m[t3_txb & 1], ms);
+                    t3_auto = 0; t3_wait_ms = ms;
+                    walk_st = rr == T3_PTT_DENY ? W_FAIL : W_T3REQ;
+                    return;
+                }
+                walk_send(walk_st == W_T3AUTO ? WOP_T3DROP : WOP_DROP);
+            }
+            return;
+        }
+        if (dtx.pdu) { t3_ms_sent(&t3m[t3_txb & 1], ms); dtx.pdu = 0; t3_pdu_kind = 0; if (walk_st == W_T3AUTO) t3_tx_n[1]++; }
+        r[3] = ms; t3_wait_rx = 1;
+        if (walk_st == W_T3AUTO) { walk_st = W_OFF; t3_auto = 0; }
+        else { walk_st = W_T3WAIT; }
+        return;
+    }
+    if (walk_st == W_T3WAIT || walk_st == W_T3REKEY) {       /* PTT held, receiving: wait for the grant */
+        t3_ms_t *m = &t3m[t3_txb & 1];
+        if (ms - walk_req < WALK_REQ_MS) return;
+        walk_req = ms;
+        walk_read();
+        if (walk_released()) {
+            if (t3_pdu_kind) t3_ms_unsent(m, ms);             /* a burst waiting for the re-key: the MS sends it later */
+            t3_ms_ptt_up(m); walk_st = W_OFF; t3_pdu_kind = 0;
+            return;
+        }
+        if (walk_st == W_T3REKEY) {
+            if (txing) return;                                /* tx_align takes it */
+            if (ms - walk_t0 > WALK_KEY_MS) { walk_st = W_T3WAIT; return; }
+            walk_send(WOP_KEY);
+            return;
+        }
+        if (t3_ms_talk(m)) { walk_st = W_PERMIT; walk_t0 = ms; walk_send(WOP_PERMIT); return; }
+        if ((m->cur == T3_DO_NONE && !m->due_group && !m->due_reg) || ms - t3_wait_ms > 35000u) {
+            walk_st = W_FAIL; t3_tx_n[7]++; return;               /* refused, no answer, or gave up */
+        }
+        if (!t3_pdu_kind) t3_pdu_kind = t3_ms_poll(m, ms, t3_pdu);
+        if (t3_pdu_kind) { walk_st = W_T3REKEY; walk_t0 = ms; walk_send(WOP_KEY); }
+        return;
+    }
+    if (walk_st != W_OFF || txing) return;
+    /* nothing on air: a burst the MS wants to send by itself (registration, an answer to the site) */
+    if (t3_auto == 1) {
+        if (ms - t3_req_ms > 1500u) {                         /* the ARM did not key (PTT band, busy, refused) */
+            t3_ms_unsent(&t3m[t3_txb & 1], ms); t3_auto = 0; t3_pdu_kind = 0; t3_tx_n[2]++;
+        } else if (ms - walk_req >= WALK_REQ_MS) {
+            uint8_t p[4];
+            walk_req = ms;
+            p[0] = WOP_T3KEY; p[1] = (uint8_t)walk_st; p[2] = 0; p[3] = (uint8_t)t3_txb;
+            mb_send(0x60, p, 4);
+        }
+        return;
+    }
+    if (ms - walk_req < WALK_REQ_MS) return;
+    for (b = 0; b < 2; b++) {
+        if (!t3_on[b]) continue;
+        t3_pdu_kind = t3_ms_poll(&t3m[b], ms, t3_pdu);
+        if (t3_pdu_kind) { t3_txb = b; t3_auto = 1; t3_req_ms = ms; walk_req = 0; t3_tx_n[0]++; break; }
+    }
+}
+COLD static void t3_heard(uint32_t ms) { if (t3_wait_rx) { t3_tm[t3_tmi & 7u][4] = ms; t3_wait_rx = 0; } }
+COLD static void t3_wb_more(void)
+{
+#ifndef HOST
+    volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
+    int w;
+#endif
+    l1d_wb(t3_tx_n, sizeof t3_tx_n); l1d_wb(t3_tm, sizeof t3_tm);
+#ifndef HOST
+    *l1dibar = (uint32_t)(uintptr_t)t3_tune; *l1diwc = 16;  /* the debug port's tuning values */
+    for (w = 0; w < 10000 && *l1diwc; w++) ;
+#endif
+}
 #else
 COLD static void walk_tick(void) {}
+COLD static void t3_tx_tick(void) {}
+COLD static void t3_wb_more(void) {}
+COLD static void t3_heard(uint32_t ms) { (void)ms; }
 #endif
 
 /* MMDVM terminal mode (dmr/arm/mmdvm.c): host D-STAR voice frames for band A. The ARM writes a ring at HS_ADDR
@@ -3624,6 +3950,9 @@ COLD static void tx_common(int16_t *out, int dv)
             volatile uint8_t *rel = (volatile uint8_t *)0x118280CE;
             if (!tx_rel && *rel) {
                 tx_rel = tx_blocks; tx_rel_units = dtx.n_units; tx_rel_bursts = dtx.n_bursts;
+#if WALK
+                if (!((walk_st == W_T3AUTO || walk_st == W_T3REQ) && dtx.pdu))   /* Tier III: the CSBK still goes out */
+#endif
                 tx_stop_cur();
 #if WALK
                 if (walk_st == W_WAKE) walk_st = W_OFF;                        /* the user let go during the wake-up */

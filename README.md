@@ -30,7 +30,7 @@ segments, and the radio keeps every stock feature.
 - [Known issues](#known-issues)
 - [Important](#important)
 - [How it works](#how-it-works-short)
-- [Using it](#using-it) · [Main screen](#main-screen) · [Codeplug editor](#codeplug-editor) · [APRS digipeater](#aprs-digipeater)
+- [Using it](#using-it) · [DMR Tier III](#dmr-tier-iii-trunked) · [Main screen](#main-screen) · [Codeplug editor](#codeplug-editor) · [APRS digipeater](#aprs-digipeater)
 - **[Install](#install)** · [Build from source](#build) · [Flash by hand](#flash) · [Troubleshooting](#troubleshooting)
 - [Changelog](CHANGELOG.md) · [Repository layout](#repository-layout) · [Credits](#credits-and-references) · [Licence](#licence)
 
@@ -39,6 +39,7 @@ segments, and the radio keeps every stock feature.
 | Mode | Receive | Transmit | Voice codec |
 |---|---|---|---|
 | DMR (Tier II) | yes, caller ID + talkgroup names | yes (group / private call, TS1/TS2, color code) | AMBE+2 |
+| DMR Tier III (trunked) | yes, follows the site's grants | yes (registration, group / private call) | AMBE+2 |
 | YSF / System Fusion (V/D mode 2, Voice/Fullrate) | yes | yes (DG-ID) | AMBE+2 |
 | NXDN48 | yes | yes (talk group / unit call, RAN) | AMBE+2 |
 | M17 | yes | yes | Codec2 3200 |
@@ -77,8 +78,11 @@ Also included:
   the RX history like D-STAR calls, and the stock screen shows them with mode icons (DMR, YSF, NXD, M17, P25).
 - **Voice AGC** for the digital modes (menu 652) and a **DMR receive filter** by talkgroup and timeslot (menu 653).
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
+- **DMR Tier III trunking**, tested against the [RadioFoundry](#dmr-tier-iii-trunked) site on a Pi-Star: the radio
+  registers by itself, asks for a channel when you press PTT, follows the site's grants, answers call alerts, and
+  shows its registration state after the channel's label. See [DMR Tier III](#dmr-tier-iii-trunked).
 - **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, Hotspot / Terminal and P25 NAC
-  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V0.09b, also shown as "Current Version" in
+  (Configuration → System 992–998). Menu 991 shows the OpenD74 version (V1.0b, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working. The NAVITRA items
   (APRS → Others 586–589), hidden by stock outside Japan, are shown on every model.
 - **Pager messages** in the stock APRS message list, with pop-up and beep.
@@ -89,7 +93,8 @@ Also included:
   See [Install](#install).
 
 > **Status:** hobby modifications, tested on one TH-D74A against an MMDVM duplex hotspot: parrots and echoes for
-> every mode, and BrandMeister for DMR. Expect rough edges, and read [Known issues](#known-issues) first.
+> every mode, and BrandMeister for DMR; DMR Tier III against a RadioFoundry site on the same modem. Expect rough
+> edges, and read [Known issues](#known-issues) first.
 
 ## Screenshots
 
@@ -189,6 +194,19 @@ The codeplug editor, with made-up data:
 
 ## Known issues
 
+- **DMR Tier III has been tested with one site only**, RadioFoundry's on a Pi-Star MMDVM duplex modem. Things that
+  differ on other sites:
+  - **Single-carrier sites only.** The radio stays on its channel's frequency pair and takes every grant as timeslot 1
+    or 2 there. On a site with several carriers it would follow grants meant for another carrier to the wrong place.
+  - **Each request is its own key-up.** The TH-D74 can't switch from transmit to receive as fast as a commercial DMR
+    radio: every key-up starts with a short stock D-STAR lead-in, and the radio can't unkey sooner than about a third
+    of a second after keying up. The request is placed in the last control-channel slot before that, so the site's
+    answer (180 ms after the request's slot on RadioFoundry's site) is heard. A site that answers much sooner may not
+    be heard on the first try; the radio then tries again.
+  - **No access-busy check.** The radio can't read the busy flag for the slot it transmits in (it is already keyed),
+    so on a busy site its requests can collide with other radios'. It backs off and retries as the standard asks.
+  - **Not supported:** authentication, short data and status messages, emergency calls, and the site's power save.
+    The radio declines these politely.
 - **M17 through a duplex hotspot can click.** A duplex hotspot receives while it repeats, and its own transmitter
   causes bit errors in what it hears. Codec2 turns a damaged frame into a short click, so the M17 echo can click even
   though the radio's transmission and reception are clean (measured on the test radio: 0.04% symbol errors in its
@@ -417,6 +435,53 @@ group call to that talkgroup with your **DMR ID** (menu 993) as the source and t
 sends ordinary D-STAR. `P25…` UR calls
 take precedence over the DMR private-call form `P…`: to make a DMR private call to an ID that starts with 25,
 write it as `PC25…`.
+
+### DMR Tier III (trunked)
+
+On a Tier III site the radio doesn't pick a timeslot or simply key up. It registers with the site, asks for a channel
+on the control channel, and talks only where the site grants it one. The D74 does this as the mobile station (MS) of
+ETSI TS 102 361-4. It was written and tested against the **RadioFoundry** Tier III site (`rdofradio --tier3`) running
+on a Pi-Star's MMDVM duplex modem. That site uses one frequency pair: timeslot 1 is the control channel, timeslot 2
+carries the calls, so the radio never changes frequency.
+
+**Setting up a channel:** a DV channel on the site's frequency pair (duplex shift, as for the hotspot), with the word
+`T3` in the memory name and a DMR target as the UR call:
+
+| Memory name | UR call | Result |
+|---|---|---|
+| `T3 TG9` | `TG9` | registers with TG 9 as its talkgroup; PTT makes a group call to TG 9 |
+| `T3 Parrot` | `PC9990` | registers without a talkgroup (clearing the one it had); PTT makes a private call to 9990 (BrandMeister's parrot) |
+| `T3 TG91 ID1234567` | `TG91` | as the first, with its own DMR ID (see below) |
+
+The [codeplug editor](#codeplug-editor) writes these as ordinary DMR channels; add `T3` to the name. The timeslot and
+color code of the UR call and the name don't apply: the site decides.
+
+**What the radio does:**
+- **Registration.** When you select the channel and the radio hears the site, it registers by itself: a short
+  key-up, about 0.3 s, with no PTT. A group channel registers with its talkgroup, and the site then carries that
+  talkgroup from BrandMeister. It registers again when the site asks, and after you change channels.
+- **PTT.** Hold PTT: the radio sends the call request, drops back to receive while you keep holding, and waits for the
+  site's grant. Then you hear the **talk-permit beep** and it keys up again on the granted channel: start talking.
+  A refusal, no answer, or someone else talking on your talkgroup gives the **deny beep**. Within 3 s after a call on
+  your talkgroup (the site's hang time), PTT goes straight to talking. Beeps need menu 914 Beep on, as for the DMR walk.
+- **Private calls** end with the release messages the site expects, so a reply (such as the parrot's) can start at
+  once. A call to you (the parrot's playback) arrives as a call alert: the radio answers it by itself with a short
+  key-up, then plays the call.
+- **Receive.** The radio follows every grant for its talkgroup, all-calls and calls to its ID, and plays only those:
+  the site's other calls on the same channel stay silent.
+- **The site's talkgroups.** A site carries a talkgroup while any registered radio has it as its subscription. A
+  registration without a talkgroup doesn't remove an old subscription on every radio, so if a talkgroup keeps coming
+  after you leave it, one of your radios may still hold it (the D74 clears its own).
+- **Status.** The channel's label ends with its state: `DMR T3 TG9 REG` (registered), `...` (registering),
+  `CALL` (in a call), `NOSITE` (no control channel heard for 3 s), `NOREG` (registration failed).
+
+**The DMR ID.** Without an `ID` word the channel uses menu 993's DMR ID. On a Tier III site the ID is the radio's
+address, so two radios with the same ID on one site share one registration, and both answer a private call. If you
+run two radios on the same site, give one of them its own ID: write `ID` and the number as a word in the memory name
+(up to 8 digits, at most 16777215: over-the-air DMR IDs are 24 bits). Use an ID registered to you (RadioID.net lets
+you self-assign one second ID); a hotspot's 9-digit ID can't be sent over the air.
+
+For testing, use the parrot (`PC9990`) or a talkgroup that stays on the site (on RadioFoundry's Pi-Star setup, TG 9).
 
 ### MMDVM terminal mode (BlueDV, MMDVMHost)
 
@@ -784,7 +849,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the OpenD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V0.09b**.
+   **Menu → Configuration → System → 991 Version** should show **V1.0b**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -797,7 +862,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows OpenD74's version (V0.09b). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows OpenD74's version (V1.0b). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
@@ -822,7 +887,8 @@ Notes:
 ```
 Makefile                 top-level build / flash (tested settings)
 dmr/                     receivers / transmitters (freestanding C, host + DSP):
-                         dmr_*, ysf_*, nxdn_*, m17*, p25_*, pocsag_rx, golay24, k5 (Viterbi)
+                         dmr_*, ysf_*, nxdn_*, m17*, p25_*, pocsag_rx, golay24, k5 (Viterbi),
+                         t3 (DMR Tier III mobile station)
   dsp/                   DSP hook (hook.c), entry, linker script, image build
   arm/                   ARM patch: caller ID, UI, menus, SD services, logo, MMDVM modem / terminal mode,
                          APRS digipeater, main screen (skin*.c)

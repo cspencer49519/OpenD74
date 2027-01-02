@@ -18,7 +18,7 @@ xombe_host.o: $(XO_SRC) $(wildcard $(XO)/src/*.h $(XO)/src/*/*.h $(XO)/include/*
 	ld -r -o $@ xohost/*.o
 VOC    += xombe_host.o
 CFLAGS += -I$(XO)/include
-all: hook_sim voc_compare ambe_params dmr_tx_test ysf_tx_test p25_test p25_tx_test imbe_test imbe_enc_test
+all: hook_sim voc_compare ambe_params dmr_tx_test ysf_tx_test p25_test p25_tx_test imbe_test imbe_enc_test t3_test
 C2HOST_SRC = $(addprefix ../codec2/,codec2.c quantise.c lsp.c interp.c phase.c sine.c nlp.c postfilter.c lpc.c kiss_fft.c \
              kiss_fftr.c codec2_fft.c codebookd.c pack.c c2s.c)
 c2host.stamp: $(C2HOST_SRC)
@@ -26,7 +26,7 @@ c2host.stamp: $(C2HOST_SRC)
 	for f in $(C2HOST_SRC); do $(CC) -O2 -w -DCODEC2_MODE_EN_DEFAULT=0 -DCODEC2_MODE_3200_EN=1 -I../codec2 \
 	    -ffunction-sections -fdata-sections -c $$f -o c2host/$$(basename $$f .c).o || exit 1; done
 	touch $@
-hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../t3.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -I../codec2 -o $@ $(filter %.c %.o,$^) c2host/*.o -lm -Wl,-dead_strip
 # P25 receiver vs tools/p25_gen.py:  ./p25_test in48k.wav truth.bin [-i]
@@ -62,8 +62,11 @@ ambe_file: ambe_file.c
 	$(CC) $(CFLAGS) -I$(MBE) -o $@ $^ $(MBE)/mbelib.c $(MBE)/ambe3600x2450.c $(MBE)/ambe3600x2400.c $(MBE)/ecc.c $(MBE)/imbe7200x4400.c $(MBE)/imbe7100x4400.c -lm
 clean:
 	rm -rf hook_sim voc_compare dmr_test ambe_file ambe_params dmr_tx_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
-	    p25_test p25_tx_test imbe_test imbe_enc_test
+	    p25_test p25_tx_test imbe_test imbe_enc_test t3_test
 .PHONY: all clean
+# DMR Tier III MS: PDU vectors + exchanges with the RadioFoundry site's messages:  ./t3_test
+t3_test: t3_test.c ../t3.c ../dmr_tx.c ../dmr_rx.c
+	$(CC) -std=c99 -Wall -Wextra -O1 -DHOST -o $@ $^ -lm
 # YSF TX encoder/modulator round trip through dmr_rx + ysf_rx:  ./ysf_tx_test [frames.bin [baseband.wav]]
 ysf_tx_test: ysf_tx_test.c ../ysf_tx.c ../ysf_rx.c ../golay24.c ../dmr_rx.c ../vocoder/imbe.c ../vocoder/mbelib.c ../vocoder/ecc.c
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm

@@ -3,6 +3,39 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## V1.0b (2027-01-02)
+
+### Added
+- **DMR Tier III trunking.** The radio works as a Tier III mobile station (ETSI TS 102 361-4) on a single-carrier
+  site. It was written and tested against the RadioFoundry Tier III site on a Pi-Star MMDVM duplex modem.
+  See [DMR Tier III](README.md#dmr-tier-iii-trunked).
+  - A DV channel with `T3` in its memory name and `TGnn` or `PCnn` as the UR call is a Tier III channel.
+  - The radio registers by itself, with the channel's talkgroup as its subscription. It registers again when the
+    site asks.
+  - PTT sends a call request and waits for the grant, then gives the talk-permit beep and talks on the granted
+    timeslot. During the site's hang time it talks straight away. A refusal gives the deny beep.
+  - Private calls end with P_MAINT, so replies such as BrandMeister's parrot (`PC9990`) come back at once. Call
+    alerts to the radio are answered, and the call is played.
+  - Only calls the radio follows are played and shown.
+  - The label shows the state: `REG`, `...`, `CALL`, `NOSITE`, `NOREG`.
+  - `ID` plus a number in the memory name gives a Tier III channel its own DMR ID. On a Tier III site the ID is
+    the radio's address.
+  - Limits are listed in [Known issues](README.md#known-issues).
+- **DMR Simplex: Idle bursts between ours** (#15). With menu 997 = DMR Simplex, the 30 ms between our bursts
+  now carry DMR Idle bursts (our colour code) instead of bare carrier, which an openSPOT3 reads as a random colour
+  code. This was tested on an MMDVM hotspot switched to simplex. An openSPOT3 result is still awaited (test build
+  V0.09t1).
+
+### Changed
+- **DMR receive corrects single bit errors** in each row and column of voice headers, terminators and control
+  messages (BPTC), as MMDVMHost does. Before, such a burst was dropped.
+
+### Fixed
+- **Main screen: channel names on DV/DR channels of our modes.** Turning the dial flashed the stock memory name
+  before ours ("YSF Parrot", then "YSF ALL"), which looked like skipped channels. The name line now keeps the
+  channel's name, and the footer shows the target.
+- **Codeplug editor**: it says why Write to radio is greyed out (#8).
+
 ## V0.09b (2026-12-31)
 
 Merges three pull requests: jcmerg's #10 (closed by its author, ported onto V0.08c by hand; their work continues in

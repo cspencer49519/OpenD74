@@ -36,6 +36,12 @@
 #define GPIO01_IN    (*(volatile uint32_t *)0x01E26020u)
 #define KEY_FLOW     ((int (*)(void *))0xC0098587u)              /* stock key flow control: dedupe, ack, -> UI */
 
+#define BAND_CLASS(d) (*(volatile uint8_t *)(0xC235D3C8u + (d) * 0x14u + 2u))   /* by display band 0 = A: 3 DV, 2 DR */
+#define KEYREC_PTT   (*(volatile uint8_t *)0xC235A221u)         /* key flow: last state of key 0x19 */
+#define TICK         (*(volatile const uint32_t *)0x01F0D010u)  /* free-running timer, ~89 MHz */
+#define T3_MAX_TICKS (89000u * 800u)                            /* an unprompted Tier III key-up: 800 ms at most */
+int ui_t3(uint32_t band);                                        /* ui.c: display band's channel is Tier III */
+
 #define WALK_ST    ((volatile uint32_t *)0x80001FF0u)            /* status for the DSP (hook.c WALK_ADDR) */
 #define WALK_MAGIC 0x4B4C4157u
 
@@ -50,6 +56,25 @@ uint8_t walk_beep_deny = 0x21;
 
 static uint8_t our_drop, rekey_pending, rel_wait, rel_posted, sm_idle;
 uint32_t walk_cnt;                  /* debug (ZR): drops | keys << 8 | fails << 16 | watchdog releases << 24 */
+/* DMR Tier III (dsp t3.c): the radio keys by itself for one CSBK (a registration, an answer to the site): T3KEY
+   presses PTT when nobody holds the button, the radio is idle and the PTT band's channel is the Tier III one the DSP
+   names; T3DROP releases it once the burst is out. A key-up of ours never lasts past T3_MAX_TICKS, whatever the DSP
+   does (checked on every DSP message) */
+static uint8_t t3_keyed;            /* 1 = we pressed, 2 = we released, waiting for receive */
+static uint32_t t3_tick;
+uint32_t t3_cnt;                    /* debug: keys | drops << 8 | refused << 16 | watchdog << 24 */
+
+static void inject_ptt(int state);
+static int phys_held(void);
+static void t3_guard(void)
+{
+    uint32_t b = PTT_BAND() & 1u;
+    if (t3_keyed && phys_held()) t3_keyed = 0;      /* the user holds PTT: the key-up is theirs (no watchdog, no drop) */
+    int tx = PTT_STATE(b) == 2 && DV_SUB(b) == 3, idle = PTT_STATE(b) == 0 && DV_SUB(b) < 3;
+    if (t3_keyed == 1 && TICK - t3_tick > T3_MAX_TICKS) { inject_ptt(0); t3_keyed = 2; t3_tick = TICK; t3_cnt += 1u << 24; }
+    else if (t3_keyed == 2 && (idle || TICK - t3_tick > T3_MAX_TICKS)) t3_keyed = 0;
+    (void)tx;
+}
 
 static int phys_held(void) { return !((GPIO01_IN >> 7) & 1u); }
 
@@ -76,7 +101,12 @@ static void stock_beep(uint8_t id)
 
 static void publish(void)
 {
+    t3_guard();
     uint32_t b = PTT_BAND() & 1u;
+    /* back in receive: a new key-up may be dropped again. Cleared here too, not only in walk_msg: a Tier III PTT
+       released while waiting for a grant sends no message afterwards, and a stale flag refused every later drop
+       (2027-01-02: the radio stayed keyed, deaf to the site's answer) */
+    if (PTT_STATE(b) == 0 && DV_SUB(b) < 3) our_drop = 0;
     WALK_ST[1] = (uint32_t)!phys_held() | (uint32_t)(DV_SUB(b) & 0xFFu) << 8 | (uint32_t)PTT_STATE(b) << 16
                | (uint32_t)(SM1 & 0xFFu) << 24;
     WALK_ST[2] = walk_cnt;
@@ -110,6 +140,19 @@ void walk_msg(const volatile uint8_t *d)
         if (held && tx) inject_ptt(0);
         if (held) stock_beep(walk_beep_deny);
         walk_cnt += 1u << 16;
+        break;
+    case 7: {                                                    /* T3KEY {_, _, band (display, 0 = A)} */
+        uint32_t disp = (PTT_BAND() & 3u) == 1u ? 0u : 1u;
+        uint8_t cls = BAND_CLASS(disp);
+        if (!held && idle && (sm == 5 || sm == 6 || sm_idle >= 3) && !t3_keyed && disp == (d[3] & 1u)
+            && (cls == 2 || cls == 3) && ui_t3(disp)) {
+            if (KEYREC_PTT) inject_ptt(0);                       /* key record still "pressed": resync */
+            t3_keyed = 1; t3_tick = TICK; inject_ptt(1); t3_cnt += 1u;
+        } else if (!t3_keyed) t3_cnt += 1u << 16;
+        break;
+    }
+    case 8:                                                      /* T3DROP */
+        if (t3_keyed == 1 && !held) { inject_ptt(0); t3_keyed = 2; t3_tick = TICK; t3_cnt += 1u << 8; }
         break;
     case 6:                                                      /* TALK */
         if (!held && tx) {

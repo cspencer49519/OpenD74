@@ -134,6 +134,45 @@ static int name_word(uint32_t band, const char *key, int max)
     return -1;
 }
 
+/* the memory name has this word (letters / digits, any case), e.g. "T3" */
+static int name_flag(uint32_t band, const char *key)
+{
+    const volatile uint8_t *n = band_name(band);
+    int i, k, prev = ' ';
+    if (!n) return 0;
+    for (i = 0; i < 16 && n[i]; prev = n[i++]) {
+        if ((prev >= '0' && prev <= '9') || (prev >= 'A' && prev <= 'Z') || (prev >= 'a' && prev <= 'z')) continue;
+        for (k = 0; key[k] && i + k < 16; k++) {
+            int c = n[i + k];
+            if (c >= 'a' && c <= 'z') c -= 32;
+            if (c != key[k]) break;
+        }
+        if (key[k]) continue;
+        if (i + k < 16 && ((n[i + k] >= '0' && n[i + k] <= '9') || (n[i + k] >= 'A' && n[i + k] <= 'Z')
+                           || (n[i + k] >= 'a' && n[i + k] <= 'z'))) continue;
+        return 1;
+    }
+    return 0;
+}
+
+/* the memory name's word "ID" + 1..8 digits (a Tier III channel's own DMR ID, e.g. "T3 TG9 ID1234567"); 0 = none */
+static uint32_t name_id(uint32_t band)
+{
+    const volatile uint8_t *n = band_name(band);
+    int i, k, prev = ' ';
+    if (!n) return 0;
+    for (i = 0; i + 2 < 16 && n[i]; prev = n[i++]) {
+        uint32_t v = 0;
+        if ((prev >= '0' && prev <= '9') || (prev >= 'A' && prev <= 'Z') || (prev >= 'a' && prev <= 'z')) continue;
+        if ((n[i] != 'I' && n[i] != 'i') || (n[i + 1] != 'D' && n[i + 1] != 'd')) continue;
+        for (k = i + 2; k < 16 && k < i + 10 && n[k] >= '0' && n[k] <= '9'; k++) v = v * 10u + (uint32_t)(n[k] - '0');
+        if (k == i + 2 || k == i + 10 || !v || v > 0xFFFFFFu) continue;
+        if (k < 16 && ((n[k] >= 'A' && n[k] <= 'Z') || (n[k] >= 'a' && n[k] <= 'z'))) continue;
+        return v;
+    }
+    return 0;
+}
+
 uint32_t cc_get(void);                                                  /* menu.c: 992 DMR Color Code */
 uint32_t agc_get(void);                                                 /* menu.c: 650 Voice AGC */
 uint32_t dmrmon_get(void);                          /* menu.c: 651 DMR RX: 0 TG, 1 TS, 2 TG+TS Filter, 3 Monitor */
@@ -244,6 +283,7 @@ static uint32_t tx_cc(uint32_t band)                                    /* termi
 {
     return mmdvm_term && mmdvm_host_cc < 16u ? mmdvm_host_cc : dmr_cc(band);
 }
+static uint32_t t3_word(uint32_t band);
 static void publish_txcfg(uint32_t band, const urmode_t *m)
 {
     uint32_t mode = m->kind == 3 ? 3u | (uint32_t)m->flco << 8 | (uint32_t)m->slot << 24        /* NXDN: RAN */
@@ -259,6 +299,7 @@ static void publish_txcfg(uint32_t band, const urmode_t *m)
     }
     uint32_t id = m->kind == 4 ? m->dst2 : m->kind == 3 ? nxdn_my_id() : dmr_my_id();   /* source ID; 0 = not set:
                                                     the key-up stays D-STAR. M17: text 5 */
+    if (m->kind == 1 && t3_word(band) && name_id(band)) id = name_id(band);   /* Tier III channel's own ID */
     if (dmr_simplex()) mode |= 1u << 31;        /* menu 997 DMR Hotspot = Simplex: no walk (unused mode bit) */
     if (m->kind == 1) mode |= tx_cc(band) << 24 | 1u << 28;                 /* colour code (bit 28: valid, 0 allowed) */
     if (TXCFG[0] == TXCFG_MAGIC && TXCFG[1] == mode && TXCFG[2] == m->dst && TXCFG[3] == id
@@ -331,9 +372,38 @@ static uint32_t rx_filter(uint32_t band)
     return r;
 }
 
+/* DMR Tier III channel (dsp t3.c): a DV / DR channel with a DMR UR ("TG91" group call, "PC9990" private call) and
+   the word "T3" in its memory name. A TG is the registration subscription and the PTT target; the site picks the
+   timeslot. Returns the RXCFG mode word (DMR | bit 5 | private bit 6 | target << 8), 0 = not one */
+static uint32_t t3_word(uint32_t band)
+{
+    urmode_t m;
+    uint8_t cls = BAND_CLASS(band);
+    if ((cls != 2 && cls != 3) || !name_flag(band, "T3")) return 0;
+    parse_ur(band, &m);
+    if (m.kind != 1 || (m.flco != 0 && m.flco != 3) || m.dst > 0xFFFFFFu) return 0;
+    return RXM_DMR | 0x20u | (m.flco == 3 ? 0x40u : 0u) | m.dst << 8;    /* bit 6: a private call (UR "PC9990") */
+}
+
+int ui_t3(uint32_t band) { return t3_word(band & 1u) != 0; }
+
+/* Tier III status per display band, from the DSP (class 0 cmd 0x68 {band, status}, callerid.c): 0 off, 1 no site
+   (no Aloha for 3 s), 2 registering, 3 registered, 4 in a call, 5 registration failed. Shown after the label */
+static volatile uint8_t t3_st[2];
+void skin_poke(void);
+void t3_msg(const volatile uint8_t *d)
+{
+    uint8_t b = d[0] & 1u, st = d[1];
+    if (st > 5) return;
+    if (t3_st[b] != st) { t3_st[b] = st; skin_poke(); }
+}
+static const char *const t3_word_txt[6] = { "", "NOSITE", "...", "REG", "CALL", "NOREG" };
+
 static void publish_rxcfg(void)
 {
-    uint32_t a = rx_mode(0) | rx_filter(0), b = rx_mode(1) | rx_filter(1);  /* [1], [2]: mode | TS << 6 | TG << 8 */
+    uint32_t a = t3_word(0), b = t3_word(1);          /* [1], [2]: mode | TS << 6 | TG << 8 (Tier III: bit 5, TG) */
+    if (!a) a = rx_mode(0) | rx_filter(0);
+    if (!b) b = rx_mode(1) | rx_filter(1);
     uint32_t cc = 0xCC010000u | dmr_cc(1) << 8 | dmr_cc(0)          /* DMR colour code to receive, per band */
                 | (agc_get() ? 0x80u | (agc_get() - 1u) << 12 : 0);  /* bit 7: Voice AGC (650), 12-13 level */
     if (RXCFG[0] == RXCFG_MAGIC && RXCFG[1] == a && RXCFG[2] == b && RXCFG[3] == cc) return;
@@ -355,7 +425,12 @@ static int ur_label(int sel, const urmode_t *m, char *t)
     char *p = t;
     int i;
     /* the talkgroup's name is shown by the received-call display (ds_call), not here: it overlapped other screens */
-    if (m->kind == 1) {
+    if (m->kind == 1 && t3_word((uint32_t)sel)) {
+        p = put_s(p, m->flco ? "DMR T3 PC" : "DMR T3 TG"); p = put_dec(p, m->dst);   /* Tier III: the site picks the slot */
+        if (t3_st[sel & 1]) { *p++ = ' '; p = put_s(p, t3_word_txt[t3_st[sel & 1]]); }     /* "DMR T3 TG9 REG" */
+        *p = 0;
+        if (p - t > UR_W) { for (i = 0; t[i + 4]; i++) t[i] = t[i + 4]; t[i] = 0; }   /* drop "DMR " */
+    } else if (m->kind == 1) {
         p = put_s(p, "DMR ");
         p = put_s(p, m->flco ? "PC" : "TG"); p = put_dec(p, m->dst);
         {   /* "DMR TG91 TS2", "TG91 TS2 CC7" (a colour code other than 1 is shown), "TG3112345/2 C7" */

@@ -301,6 +301,7 @@ static void decode_burst(dmr_rx_t *rx, dmr_pend_t *p)
  * captures (tools/dmr_lc.py). No Hamming correction yet: errored bursts are rejected. */
 static unsigned char gf_exp[512] RX_COLDDATA, gf_log[256] RX_COLDDATA, bptc_idx[196] RX_COLDDATA;
 static int lc_tables_ok;
+RX_SMALL static void ham_tables(void);
 
 RX_SMALL static void lc_tables(void)
 {
@@ -308,6 +309,7 @@ RX_SMALL static void lc_tables(void)
     for (i = 0; i < 255; i++) { gf_exp[i] = (unsigned char)x; gf_log[x] = (unsigned char)i; x <<= 1; if (x & 0x100) x ^= 0x11D; }
     for (i = 255; i < 512; i++) gf_exp[i] = gf_exp[i - 255];
     for (i = 0; i < 196; i++) bptc_idx[i] = (unsigned char)((i * 181) % 196);
+    ham_tables();
     lc_tables_ok = 1;
 }
 
@@ -315,16 +317,99 @@ static unsigned gmul(unsigned a, unsigned b) { return (a && b) ? gf_exp[gf_log[a
 
 static unsigned char s_bits[216] RX_COLDDATA;
 
-RX_COLD static void decode_lc(dmr_rx_t *rx, const unsigned char *bits, int dt)
+/* BPTC(196,96) single-error correction: Hamming(15,11) rows and (13,9) columns, with the parity equations of
+   dmr_tx.c's encoder, corrected in turn up to 5 times as MMDVMHost's BPTC19696. Syndrome -> position tables built
+   from those equations (lc_tables). The CRC / RS check after it decides. */
+static signed char syn15_pos[16] RX_COLDDATA, syn13_pos[16] RX_COLDDATA;
+
+RX_COLD static unsigned syn15(const unsigned char *d)
+{
+    return (unsigned)((d[0] ^ d[1] ^ d[2] ^ d[3] ^ d[5] ^ d[7] ^ d[8] ^ d[11])
+                    | (d[1] ^ d[2] ^ d[3] ^ d[4] ^ d[6] ^ d[8] ^ d[9] ^ d[12]) << 1
+                    | (d[2] ^ d[3] ^ d[4] ^ d[5] ^ d[7] ^ d[9] ^ d[10] ^ d[13]) << 2
+                    | (d[0] ^ d[1] ^ d[2] ^ d[4] ^ d[6] ^ d[7] ^ d[10] ^ d[14]) << 3);
+}
+
+RX_COLD static unsigned syn13(const unsigned char *d)
+{
+    return (unsigned)((d[0] ^ d[1] ^ d[3] ^ d[5] ^ d[6] ^ d[9])
+                    | (d[0] ^ d[1] ^ d[2] ^ d[4] ^ d[6] ^ d[7] ^ d[10]) << 1
+                    | (d[0] ^ d[1] ^ d[2] ^ d[3] ^ d[5] ^ d[7] ^ d[8] ^ d[11]) << 2
+                    | (d[0] ^ d[2] ^ d[4] ^ d[5] ^ d[8] ^ d[12]) << 3);
+}
+
+RX_SMALL static void ham_tables(void)
+{
+    unsigned char d[15];
+    int i, k;
+    for (i = 0; i < 16; i++) syn15_pos[i] = syn13_pos[i] = -1;
+    for (i = 0; i < 15; i++) {
+        for (k = 0; k < 15; k++) d[k] = (unsigned char)(k == i);
+        syn15_pos[syn15(d)] = (signed char)i;
+        if (i < 13) syn13_pos[syn13(d)] = (signed char)i;
+    }
+}
+
+static unsigned char s_dei[196] RX_COLDDATA;
+
+/* payload bits 0..97 + 118..215 of a data burst -> the 12 info bytes, single errors per row / column corrected;
+   returns the number of bits corrected */
+RX_COLD static int bptc_decode(dmr_rx_t *rx, const unsigned char *bits, unsigned char by[12])
 {
     static const unsigned char ranges[9][2] = {{4,11},{16,26},{31,41},{46,56},{61,71},{76,86},{91,101},{106,116},{121,131}};
-    unsigned char raw[196], by[12];
-    int i, r, k = 0, j;
-    for (i = 0; i < 98; i++) { raw[i] = bits[i]; raw[98 + i] = bits[118 + i]; }
+    unsigned char col[13];
+    int i, r, c, k = 0, pass, fixed = 0, fixing;
+    for (i = 0; i < 196; i++) { int j = bptc_idx[i]; s_dei[i] = bits[j < 98 ? j : j + 20]; }
+    for (pass = 0; pass < 5; pass++) {
+        fixing = 0;
+        for (c = 0; c < 15; c++) {
+            unsigned sy;
+            for (i = 0; i < 13; i++) col[i] = s_dei[c + 1 + i * 15];
+            sy = syn13(col);
+            if (sy && syn13_pos[sy] >= 0) { s_dei[c + 1 + syn13_pos[sy] * 15] ^= 1; fixing = 1; fixed++; }
+        }
+        for (r = 0; r < 9; r++) {
+            unsigned sy = syn15(s_dei + 1 + r * 15);
+            if (sy && syn15_pos[sy] >= 0) { s_dei[1 + r * 15 + syn15_pos[sy]] ^= 1; fixing = 1; fixed++; }
+        }
+        if (!fixing) break;
+    }
     for (i = 0; i < 12; i++) by[i] = 0;
     for (r = 0; r < 9; r++)
         for (i = ranges[r][0]; i <= ranges[r][1]; i++, k++)
-            if (raw[bptc_idx[i]]) by[k >> 3] |= (unsigned char)(0x80 >> (k & 7));
+            if (s_dei[i]) by[k >> 3] |= (unsigned char)(0x80 >> (k & 7));
+    rx->n_bptc_fix += (uint32_t)fixed;
+    return fixed;
+}
+
+RX_COLD static uint16_t crc16_ccitt(const unsigned char *p, int n)
+{
+    uint16_t c = 0;
+    int i, k;
+    for (i = 0; i < n; i++) {
+        c ^= (uint16_t)(p[i] << 8);
+        for (k = 0; k < 8; k++) c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x1021) : (uint16_t)(c << 1);
+    }
+    return (uint16_t)~c;
+}
+
+/* CSBK (dt 3): CRC-CCITT ^ A5A5 over the 10 octets */
+RX_COLD static void decode_csbk(dmr_rx_t *rx, const unsigned char *bits)
+{
+    unsigned char by[12];
+    uint16_t c;
+    bptc_decode(rx, bits, by);
+    c = (uint16_t)(crc16_ccitt(by, 10) ^ 0xA5A5u);
+    if (by[10] != (unsigned char)(c >> 8) || by[11] != (unsigned char)c) { rx->n_csbk_bad++; return; }
+    rx->n_csbk_ok++;
+    if (rx->csbk_cb) rx->csbk_cb(rx->ctx, 3, by);
+}
+
+RX_COLD static void decode_lc(dmr_rx_t *rx, const unsigned char *bits, int dt)
+{
+    unsigned char by[12];
+    int i, j;
+    bptc_decode(rx, bits, by);
     {
         unsigned m = dt == 1 ? 0x96 : 0x99, syn = 0;
         by[9] ^= m; by[10] ^= m; by[11] ^= m;
@@ -369,7 +454,7 @@ RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
         dt = v < 0 ? (int)(w >> 12 & 15) : v & 15;
         cc_seen(rx, v < 0 ? -1 : v >> 4);
     }
-    if (dt != 1 && dt != 2) return;
+    if (dt != 1 && dt != 2 && !(dt == 3 && rx->csbk_cb)) return;
     if (!cc_pass(rx)) return;
     for (j = 0; j < 108; j++) {
         int dib;
@@ -379,7 +464,7 @@ RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
     }
     if (!lc_tables_ok) lc_tables();
     rx->lc_ts = p->ts + (uint32_t)best_d;
-    decode_lc(rx, s_bits, dt);
+    if (dt == 3) decode_csbk(rx, s_bits); else decode_lc(rx, s_bits, dt);
 }
 
 /* MMDVM terminal mode: a host's burst, already as bits (packed, MSB first). Payload dibit j is burst symbol j
@@ -394,10 +479,10 @@ RX_COLD void dmr_rx_bits(dmr_rx_t *rx, const uint8_t b[33], int voice, int burst
     if (voice) { rx->n_voice_bursts++; emit_frames(rx, s_dib, burst); return; }
     for (j = 0; j < 108; j++) { s_bits[2 * j] = (unsigned char)(s_dib[j] >> 1); s_bits[2 * j + 1] = (unsigned char)(s_dib[j] & 1); }
     dt = s_bits[102] << 3 | s_bits[103] << 2 | s_bits[104] << 1 | s_bits[105];
-    if (dt != 1 && dt != 2) return;                    /* idle, CSBK, data: nothing to show */
+    if (dt != 1 && dt != 2 && !(dt == 3 && rx->csbk_cb)) return;   /* idle, data: nothing to show */
     rx->n_sync_data++;
     if (!lc_tables_ok) lc_tables();
-    decode_lc(rx, s_bits, dt);
+    if (dt == 3) decode_csbk(rx, s_bits); else decode_lc(rx, s_bits, dt);
 }
 
 RX_SMALL static void add_pend(dmr_rx_t *rx, uint32_t ts, int burst, int search, uint32_t sf)

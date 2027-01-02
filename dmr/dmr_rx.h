@@ -21,6 +21,8 @@ typedef void (*dmr_voice_cb)(void *ctx, char ambe_fr[4][24], int burst /*0=A..5=
 typedef void (*dmr_event_cb)(void *ctx, int kind, uint32_t t, float corr, float gain, float rms_err);
 /* full Link Control from a Voice LC Header (dt 1) or Terminator with LC (dt 2), RS(12,9) verified */
 typedef void (*dmr_lc_cb)(void *ctx, int dt, int flco, int fid, uint32_t dst, uint32_t src);
+/* a CSBK (dt 3) whose CRC checked: b = its 10 octets + CRC; lc_ts = its burst time (DMR Tier III, t3.c) */
+typedef void (*dmr_csbk_cb)(void *ctx, int dt, const uint8_t b[12]);
 
 /* extra sync pattern detected: t = sample time of its last symbol (best sample phase),
    sign = +1 normal / -1 inverted, c2 = normalised correlation squared */
@@ -62,6 +64,8 @@ typedef struct {
     int      emb_n;                  /* fragments collected, -1 = wait for a first one */
     uint32_t n_elc_ok, n_elc_bad;
     dmr_lc_cb lc_cb;
+    dmr_csbk_cb csbk_cb;         /* 0 = CSBKs not decoded */
+    uint32_t n_csbk_ok, n_csbk_bad, n_bptc_fix;
     int      busy;               /* set when a burst decode ran in the last process() call */
     int      sync_only;          /* 1 = count syncs only, never schedule burst decodes (probe use) */
     int      allow_decode;       /* caller token: 0 = defer due burst decodes to a later call */

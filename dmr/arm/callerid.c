@@ -280,6 +280,7 @@ void mmdvm_rx_event(uint32_t h, const volatile uint8_t *d);
 void mmdvm_frame_start(const volatile uint8_t *d);
 void mmdvm_frame_more(const volatile uint8_t *d);
 void mmdvm_tq_req(const volatile uint8_t *d);
+void t3_msg(const volatile uint8_t *d);       /* ui.c */
 
 uint64_t dmr_dsp_handler(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
 {
@@ -292,6 +293,7 @@ uint64_t dmr_dsp_handler(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x65u) mmdvm_frame_start(DSP_MSG_DATA);   /* terminal: our modes */
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x66u) mmdvm_frame_more(DSP_MSG_DATA);
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x67u) mmdvm_tq_req(DSP_MSG_DATA);   /* terminal: host frames */
+    else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x68u) t3_msg(DSP_MSG_DATA);   /* Tier III status (ui.c) */
     else {
         if ((h & 0xFu) == 4u) mmdvm_rx_event(h, DSP_MSG_DATA);   /* MMDVM hotspot: band A stock RX events */
         walk_publish();

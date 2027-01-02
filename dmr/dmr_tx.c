@@ -239,7 +239,7 @@ void dmr_tx_start(dmr_tx_t *t)
     int i;
     make_lc(t);
     if (t->idle_fill) idle_burst(t);
-    t->phase = t->n_wake > 0 ? DMR_TX_WAKE : t->n_hdr > 0 ? DMR_TX_HDR : DMR_TX_VOICE;
+    t->phase = t->n_wake > 0 ? DMR_TX_WAKE : t->csbk_only ? DMR_TX_DONE : t->n_hdr > 0 ? DMR_TX_HDR : DMR_TX_VOICE;
     t->count = 0; t->vburst = 0; t->stop_req = 0;
     t->unit_sym = 0; t->unit_dup = 0; t->unit_live = 0; t->hold = t->pre_syms;
     t->sub = 0;
@@ -249,7 +249,7 @@ void dmr_tx_start(dmr_tx_t *t)
 
 void dmr_tx_stop(dmr_tx_t *t)
 {
-    if (t->phase != DMR_TX_IDLE && t->phase != DMR_TX_DONE && t->phase != DMR_TX_TERM) {
+    if (t->phase != DMR_TX_IDLE && t->phase != DMR_TX_DONE && t->phase != DMR_TX_TERM && t->phase != DMR_TX_TAIL) {
         t->stop_req = 1;
         t->phase = t->n_term > 0 ? DMR_TX_TERM : DMR_TX_DONE;
         t->count = 0;
@@ -308,10 +308,11 @@ TX_COLD int dmr_tx_next_burst(dmr_tx_t *t, uint8_t *b)
         m[4] = (uint8_t)(t->dst >> 16); m[5] = (uint8_t)(t->dst >> 8); m[6] = (uint8_t)t->dst;   /* BS address */
         m[7] = (uint8_t)(t->src >> 16); m[8] = (uint8_t)(t->src >> 8); m[9] = (uint8_t)t->src;
         if (t->tag) { m[2] = (uint8_t)t->tag; m[3] = (uint8_t)t->bal; }   /* measurement tag, mean balance */
+        if (t->pdu) for (i = 0; i < 10; i++) m[i] = t->pdu[i];
         wake_burst(t, m, b);
         t->ctl = 0x43;
         if (++t->count >= t->n_wake) {
-            t->count = 0; t->phase = t->n_hdr > 0 ? DMR_TX_HDR : DMR_TX_VOICE;
+            t->count = 0; t->phase = t->csbk_only ? DMR_TX_DONE : t->n_hdr > 0 ? DMR_TX_HDR : DMR_TX_VOICE;
             /* a duplex hotspot starts its slot clock a fixed delay after hearing the wake-up, so which of its
                slots our 60 ms burst cadence hits is set here: one extra 30 ms unit moves us to the other slot */
             if (t->dup == 1) t->hold = t->shift_syms;
@@ -331,9 +332,15 @@ TX_COLD int dmr_tx_next_burst(dmr_tx_t *t, uint8_t *b)
         t->ctl = (uint8_t)(0x40 | dt);
         if (t->phase == DMR_TX_HDR) {
             if (++t->count >= t->n_hdr) { t->count = 0; t->phase = DMR_TX_VOICE; t->vburst = 0; }
-        } else if (++t->count >= t->n_term) { t->count = 0; t->phase = DMR_TX_DONE; }
+        } else if (++t->count >= t->n_term) { t->count = 0; t->phase = t->tail && t->n_tail > 0 ? DMR_TX_TAIL : DMR_TX_DONE; }
         break;
     }
+    case DMR_TX_TAIL:
+        for (i = 0; i < 10; i++) m[i] = t->tail[i];
+        wake_burst(t, m, b);
+        t->ctl = 0x43;
+        if (++t->count >= t->n_tail) { t->count = 0; t->phase = DMR_TX_DONE; }
+        break;
     case DMR_TX_VOICE: {
         char d[49];
         int f, v = t->vburst;
